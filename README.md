@@ -93,12 +93,13 @@ and run `python _system/tools/guide.py sync-agents`.
    **Ubuntu, Debian and Mac.** These often have no `python` command, or refuse `pip install` with
    `externally-managed-environment`. A virtual environment solves both. In the kit's folder:
    ```
-   sudo apt install python3-venv git     # Ubuntu and Debian only
+   sudo apt install python3-venv git fonts-noto-color-emoji fonts-dejavu-core   # Ubuntu and Debian only
    python3 -m venv .venv
    source .venv/bin/activate
    pip install pypdf
    ```
    Run `source .venv/bin/activate` again in each new terminal, before you start your agent from it.
+   The two fonts print the ⭐ and ✓ marks in the PDF; without them they come out as empty boxes or disappear.
 
    Optionally, also run `pip install pymupdf`. It saves image-only slides as pictures the
    agent can look at, and works better than the fallbacks.
