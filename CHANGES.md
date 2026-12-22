@@ -6,6 +6,7 @@
 - Two open windows no longer overwrite each other's progress: every answer is merged, not replaced.
 - Importing a wrong file is refused, an import can be undone, and the desktop app keeps backups.
 - A running test survives a reload. Numbers such as `550,000`, `1.234,56` or `12%` are read correctly.
+- Study Hub no longer opens with a blank page now and then on Windows.
 - Drills with fresh numbers no longer show the old numbers in their text.
 - Rebuild `Study Hub.exe` once (`guide.py desktop-build`) to get its part of the fixes. An older .exe still works.
 

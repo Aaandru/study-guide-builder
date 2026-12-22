@@ -661,6 +661,7 @@ def make_handler(
                     + json.dumps(boot, ensure_ascii=False).replace("</", "<\\/")
                     + ";</script>\n"
                 )
+                html = html.replace("<head>", "<head>\n  " + RELOAD_IF_INCOMPLETE, 1)
                 marker = '<script src="assets/app.js">'
                 if marker in html:
                     html = html.replace(marker, inject + "  " + marker, 1)
@@ -788,6 +789,26 @@ def find_fallback_browser() -> str | None:
     return None
 
 
+# If a script or style of the page could not be loaded, load the page again (at most 3 times) instead of leaving it blank.
+RELOAD_IF_INCOMPLETE = """<script>
+  (function () {
+    var key = "incompleteLoads", failed = false;
+    addEventListener("error", function (e) {
+      if (failed || !e.target || !/^(SCRIPT|LINK)$/.test(e.target.tagName || "")) return;
+      failed = true;
+      var n = +sessionStorage.getItem(key) || 0;
+      if (n < 3) { sessionStorage.setItem(key, n + 1); setTimeout(function () { location.reload(); }, 300); }
+    }, true);
+    addEventListener("load", function () { if (!failed) sessionStorage.removeItem(key); });
+  })();
+  </script>"""
+
+
+class AppServer(http.server.ThreadingHTTPServer):
+    """A window asks for a dozen files at once. With Python's default queue of 5, Windows refuses some of them and the page stays blank."""
+    request_queue_size = 128
+
+
 def run_headless_check(url: str, token: str, ws: Path, db: StudyDB, out_path: str | None) -> int:
     import urllib.request
 
@@ -803,6 +824,7 @@ def run_headless_check(url: str, token: str, ws: Path, db: StudyDB, out_path: st
         html = resp.read().decode("utf-8")
         res["index_status"] = resp.status
         res["desktop_boot_injected"] = "window.DESKTOP_BOOT =" in html
+        res["reload_guard"] = "incompleteLoads" in html
 
     with urllib.request.urlopen(url + "/api/bootstrap", timeout=5) as resp:
         boot = json.loads(resp.read().decode("utf-8"))
@@ -886,7 +908,7 @@ def main() -> int:
     window_ref: dict = {"window": None}
 
     handler = make_handler(ws, db, static_root, args.course, token, window_ref)
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server = AppServer(("127.0.0.1", 0), handler)
     port = server.server_address[1]
     url = f"http://127.0.0.1:{port}"
     srv_thread = threading.Thread(target=server.serve_forever, daemon=True)
