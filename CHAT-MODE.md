@@ -60,18 +60,20 @@ The AI writes the content and you run the helper on your own computer.
 1. On your PC, put the course in `Courses/Finance/` and run
    `python _system/tools/guide.py extract "Courses/Finance"`.
 2. In the chat, upload `AGENTS.md`, `_system/templates/course-unit.md`,
-   `_system/templates/seminar-unit.md` and `_system/app-content-guide.md`, then the PDF
+   `_system/templates/seminar-unit.md`, `_system/app-content-guide.md` and
+   `_system/analogy-guide.md`, then the PDF
    for ONE lecture or seminar. Ask:
 
 ```
 Follow AGENTS.md. Write chapter C01 from the attached lecture using course-unit.md.
-Then give me, as three separate code blocks:
+Then give me, as four separate code blocks:
 (1) the chapter Markdown for units/C01-<short-name>.md,
 (2) formulas/C01.json as {"unit": "C01", "formulas": [...]},
-(3) bank/C01.json as {"unit": "C01", "items": [...]} following app-content-guide.md.
+(3) bank/C01.json as {"unit": "C01", "items": [...]} following app-content-guide.md,
+(4) analogies/C01.json following analogy-guide.md.
 ```
 
-3. Save the three blocks into `Courses/Finance/_guide/` under those names. Then run
+3. Save the four blocks into `Courses/Finance/_guide/` under those names. Then run
    `python _system/tools/guide.py validate "Courses/Finance"` and paste any errors back into
    the chat for fixing.
 4. Repeat for each lecture and seminar, with one chat per chapter to keep them short.

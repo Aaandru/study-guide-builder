@@ -10,7 +10,8 @@ This workspace turns your lecture and seminar files into three things for each c
 (Finance, Statistics and so on):
 
 1. **A study guide PDF** of under 100 pages. It contains every lecture and seminar as a
-   chapter with fully solved exercises, checkpoint tests (each with a formula sheet
+   chapter with fully solved exercises and every formula explained in simple words with an
+   everyday analogy, checkpoint tests (each with a formula sheet
    for its chapters printed just before it), a full formula sheet and a mock exam. Answers are printed at the end of each chapter, so you can test yourself first.
 2. **A practice app** that opens in your browser and works offline:
    - **Feynman mode:** an AI student asks you questions, you explain as the professor,
@@ -136,6 +137,7 @@ To rebuild the PDF and the app after you edit something, run `/study-export Fina
 | `Finance - Practice App.html` | Double-click it to open the app |
 | `units/`, `tests/`, `exam_model.md`, `cheatsheet.md` | The chapters as Markdown, for Obsidian |
 | `formulas/C01.json`, `bank/C01.json` … | Per-chapter data behind the app and the formula sheets (merged into `formulas.json` and `question_bank.json`, which you shouldn't edit) |
+| `analogies/C01.json` … | A simple breakdown and an everyday analogy for every formula, printed in the PDF only |
 | `_text/` | The text cache of your PDFs (`_text/img/` holds images of image-only or garbled pages) |
 | `review/R1.md`, `<Course> - Review R1.pdf` | Targeted reviews from `/study-review` |
 | `usage.md` | Estimated tokens per chapter |
@@ -372,7 +374,7 @@ Study Guides/
     pdf/                            PDF print template
     lib/  vendor/                   Markdown + math rendering (KaTeX, marked; MIT licensed)
     templates/  schemas/            chapter layouts, data formats
-    style-guide.md  quality-checklist.md  app-content-guide.md
+    style-guide.md  quality-checklist.md  app-content-guide.md  analogy-guide.md
     tools/guide.py                  status, validate, pages, cheatsheet, assemble, pdf, app, export,
                                     merge, extract, digest, coverage, judge, usage, sync-agents,
                                     commit, weak, review-pdf, hub, schedule  (run with --help)

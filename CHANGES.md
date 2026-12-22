@@ -1,5 +1,11 @@
 # Changes
 
+## 1.4: formulas in simple words
+- The study guide PDF has a "Formulas in simple words" section in each chapter that introduces formulas: a plain breakdown
+  and an everyday analogy for each one. The practice app does not show them.
+- They are written with each chapter in `_guide/analogies/<ID>.json`; the rules are in `_system/analogy-guide.md`.
+  `validate` lists formulas that have none, so older guides can be completed too.
+
 ## 1.3: fixes from a stress test
 
 ### Practice app and Study Hub

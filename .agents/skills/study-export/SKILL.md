@@ -7,9 +7,12 @@ description: Rebuilds a course's deliverables — the full study guide PDF (all 
 
 1. Pick the course: the one the student named, otherwise ask.
 2. Run `python _system/tools/guide.py export "Courses/<Course>"`. This does five steps:
-   - validate: stops on errors. Fix them, then run export again.
+   - validate: stops on errors. Fix them, then run export again. If it lists formulas with no
+     simple breakdown and analogy, write them first (`_system/analogy-guide.md`), also for guides
+     made before this rule.
    - cheatsheet: regenerates `cheatsheet.md` from `formulas.json`.
-   - pdf: joins every finished item into `<Course> - Study Guide.md` and prints
+   - pdf: joins every finished item into `<Course> - Study Guide.md`, adds each chapter's
+     "Formulas in simple words" from `_guide/analogies/` (PDF only, never the app), and prints
      `<Course> - Study Guide.pdf` with Edge or Chrome in headless mode. It reports the
      real page count. Hidden answers are moved to the end of each chapter, so the
      printed guide still works for active recall.

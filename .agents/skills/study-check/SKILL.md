@@ -28,7 +28,8 @@ guide, so it sees more. No subagents: do them yourself (see "Team" in `AGENTS.md
    the fix means rewriting a whole unit. In that case, ask first.
 5. Check the app content too. Pick 3 `mcq` items and confirm that exactly one option is
    right and that the explanation's numbers recompute. Pick 2 formulas and check that
-   their memory aids are mathematically correct.
+   their memory aids are mathematically correct. Pick 3 entries in `_guide/analogies/`: the
+   breakdown must match the formula and the picture must behave like it (`_system/analogy-guide.md`).
 6. If anything changed, run `python _system/tools/guide.py export "Courses/<Course>"`
    so the PDF and the app match the fixed files, then
    `python _system/tools/guide.py commit "Courses/<Course>" check fixes`.

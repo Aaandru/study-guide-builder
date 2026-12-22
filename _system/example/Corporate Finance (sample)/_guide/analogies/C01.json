@@ -1,0 +1,20 @@
+{
+ "unit": "C01",
+ "analogies": [
+  {
+   "id": "F-C01-01",
+   "breakdown": "Bring every cash flow to today's money, each by its own number of years, then add them all. The investment is the negative one at year 0.",
+   "analogy": "Buying a box of dated banknotes: work out what the box is worth today, then take away its price. What is left is your gain."
+  },
+  {
+   "id": "F-C01-02",
+   "breakdown": "The one rate that makes the discounted cash flows add up to exactly zero.",
+   "analogy": "The strongest headwind a boat can face and still not go backwards. If your cost of capital is a weaker wind, you move forward."
+  },
+  {
+   "id": "F-C01-03",
+   "breakdown": "Take one rate with NPV above zero and one with NPV below. Go from $k_1$ towards $k_2$ in proportion to how far $NPV_1$ is from zero.",
+   "analogy": "Your foot is dry on one stair and wet on the next. You guess the water line between them from how dry and how wet."
+  }
+ ]
+}

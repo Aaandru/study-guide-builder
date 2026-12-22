@@ -33,10 +33,11 @@ status      progress table from _guide/plan.json and the next pending item
 next        compact JSON manifest for the next pending item, or for the ID you name (avoids reading plan.json)
 set-status  updates one item's status in plan.json (pending | in_progress | done)
 finish      scoped validate + coverage + pages + mark done + commit in one call
-validate    checks plan.json, formulas.json, question_bank.json and formula IDs in the units
+validate    checks plan.json, formulas.json, analogies/, question_bank.json and formula IDs in the units
 pages       estimated pages per item against its budget, and the total against 100
 cheatsheet  writes _guide/cheatsheet.md from _guide/formulas.json
-assemble    joins all finished items, in plan order, into "_guide/<Course> - Study Guide.md"
+assemble    joins all finished items, in plan order, into "_guide/<Course> - Study Guide.md" and adds each
+            chapter's formulas in simple words (analogies/<ID>.json, PDF only)
 pdf         assembles, then prints "_guide/<Course> - Study Guide.pdf" with Edge or Chrome
             (headless) and reports the real page count
 app         builds the offline practice app in _guide/app/ (+ "<Course> - Practice App.html")
@@ -181,8 +182,13 @@ def over_budget(it, pages: float) -> bool:
 
 
 def item_pages(gdir: Path, it, wpp) -> float:
-    """Estimated pages of one plan item; a test also counts the formula sheet printed before it."""
-    pages = estimate_pages(read_text(gdir / it.get("output", "")), wpp)
+    """Estimated pages of one plan item. A test also counts the formula sheet printed before it, a chapter its
+    formulas in simple words."""
+    text = read_text(gdir / it.get("output", ""))
+    if it.get("kind") in ("course", "seminar") and text.strip() and (gdir / "analogies" / f"{it.get('id')}.json").exists():
+        analogies, _ = load_analogies(gdir.parent)
+        text += "\n" + analogies_md({}, it.get("id"), (load_json(gdir / "formulas.json") or {}).get("formulas", []), analogies)
+    pages = estimate_pages(text, wpp)
     if it.get("kind") == "test":
         sheet = gdir / "tests" / f"{it.get('id')}-formulas.md"
         if sheet.exists():
@@ -307,6 +313,61 @@ def write_formula_index(course_dir: Path) -> None:
             latex = latex[:87] + "..."
         lines.append(f"{f.get('id')} | {f.get('name', '')} | {latex} | {f.get('unit', '')}")
     write_whole(gdir / "formula-index.md", "\n".join(lines) + "\n")
+
+
+# ---------- formulas in simple words (PDF only) ----------
+# _guide/analogies/<UNIT>.json  {"unit": "C03", "analogies": [{"id", "breakdown", "analogy"}]}
+# assemble prints them in the chapter that introduces the formula. They are never merged into
+# formulas.json, so the practice app does not show them.
+
+ANALOGY_WORDS = 45      # longest breakdown or analogy, in words
+
+
+def load_analogies(course_dir: Path):
+    """Returns ({formula id: {"breakdown", "analogy"}}, errors)."""
+    out, errors = {}, []
+    for f in sorted((guide_dir(course_dir) / "analogies").glob("*.json")):
+        try:
+            d = load_json(f)
+        except (json.JSONDecodeError, UnicodeDecodeError) as e:
+            errors.append(f"analogies/{f.name} is not valid JSON: {e}")
+            continue
+        entries = d.get("analogies") if isinstance(d, dict) else None
+        if not isinstance(entries, list) or not all(isinstance(x, dict) for x in entries):
+            errors.append(f'analogies/{f.name} must be {{"unit": "{f.stem}", "analogies": [ {{...}}, ... ]}}')
+            continue
+        for x in entries:
+            fid = str(x.get("id", "?"))
+            texts = {k: x.get(k) for k in ("breakdown", "analogy")}
+            if any(not isinstance(t, str) or not t.strip() for t in texts.values()):
+                errors.append(f"analogies/{f.name} {fid}: needs 'breakdown' and 'analogy' (texts)")
+            elif fid in out:
+                errors.append(f"analogies/{f.name}: duplicate id {fid}")
+            else:
+                out[fid] = {k: re.sub(r"\s+", " ", t).strip() for k, t in texts.items()}
+    return out, errors
+
+
+def analogies_md(plan, unit: str, formulas, analogies) -> str:
+    """The "In simple words" section of one chapter: the formulas it introduces, in registry order."""
+    lbl = formula_labels(plan)
+    lines = [f"- **{f['id']} · {f.get('name', '')}.** {analogies[f['id']]['breakdown']} "
+             f"*{lbl['picture']}:* {analogies[f['id']]['analogy']}"
+             for f in formulas if f.get("unit") == unit and f.get("id") in analogies]
+    return "\n".join([f"## {lbl['simple']}", ""] + lines) + "\n" if lines else ""
+
+
+def add_after_formulas(md: str, section: str) -> str:
+    """Puts a section after the chapter's formula table, else after its quick recap, else at the end."""
+    if not section:
+        return md
+    heads = [m for m in re.finditer(r"^##\s+(.*)$", md, re.M)]
+    drills = re.compile(r"drill|exerci", re.I)
+    at = next((n for n, m in enumerate(heads) if re.search(r"formul", m.group(1), re.I) and not drills.search(m.group(1))), None)
+    if at is None:
+        at = next((n for n, m in enumerate(heads) if re.search(r"recap", m.group(1), re.I)), None)
+    end = heads[at + 1].start() if at is not None and at + 1 < len(heads) else len(md)
+    return md[:end].rstrip() + "\n\n" + section + "\n" + md[end:]
 
 
 def cmd_usage_quiet(course_dir: Path) -> None:
@@ -2384,6 +2445,19 @@ def cmd_validate(course_dir: Path, extra=()) -> int:
                 if rel not in formulas:
                     W(f"formulas.json {fid}: related id {rel} not found")
 
+    # analogies (PDF only)
+    analogies, problems = load_analogies(course_dir)
+    errors += problems
+    for fid, a in analogies.items():
+        if fid not in formulas:
+            E(f"analogies: {fid} is not in formulas.json")
+        for key, text in a.items():
+            if len(text.split()) > ANALOGY_WORDS:
+                W(f"analogies {fid}: {key} is longer than {ANALOGY_WORDS} words")
+    for u in sorted({f.get("unit") or "" for fid, f in formulas.items() if fid not in analogies}):
+        gone = [fid for fid, f in formulas.items() if (f.get("unit") or "") == u and fid not in analogies]
+        W(f"{u}: no simple breakdown with an analogy for {', '.join(gone)} (analogies/{u}.json)")
+
     # question_bank.json
     qdata = None
     try:
@@ -2528,6 +2602,9 @@ def cmd_validate(course_dir: Path, extra=()) -> int:
         for x in entries:
             if not unit_filter or x.get("unit") == unit_filter:
                 texts += app_texts(f"{name} {x.get('id')}", x)
+    for fid, a in analogies.items():
+        if not unit_filter or (formulas.get(fid) or {}).get("unit") == unit_filter:
+            texts += [(f"analogies {fid}", "md", t) for t in a.values()]
     drawn = render_problems(course_dir, texts) if texts else []
     for where, msg in drawn or []:
         E(f"{where}: {msg}")
@@ -2573,7 +2650,7 @@ def cmd_pages(course_dir: Path, extra=()) -> int:
         actual = item_pages(gdir, it, wpp)
         total += actual
         budget = float(it.get("pages", 0))
-        own = estimate_pages(read_text(out), wpp)      # a test's formula sheet is generated: it does not count here
+        own = estimate_pages(read_text(out), wpp)      # printed extras (formula sheet, simple words) do not count here
         note = f"OVER by >15%: tighten (the text alone is {own:.1f})" if over_budget(it, own) else ""
         if not unit_filter or str(it.get("id", "")).upper() == unit_filter:
             print(f"{it.get('id', '?'):<11}{budget:>7g}{actual:>8.1f}  {note}")
@@ -2612,6 +2689,8 @@ def formula_labels(plan) -> dict:
         "use": "Se folosește" if ro else "Use when",
         "assume": "Ipoteze" if ro else "Assumptions",
         "mistake": "Atenție" if ro else "Watch out",
+        "simple": "Formulele pe înțelesul tuturor" if ro else "Formulas in simple words",
+        "picture": "Imaginează-ți" if ro else "Picture it",
     }
 
 
@@ -2760,6 +2839,10 @@ def cmd_assemble(course_dir: Path) -> int:
     merge_parts(course_dir)
     gdir = guide_dir(course_dir)
     course = plan.get("course", course_dir.name)
+    analogies, problems = load_analogies(course_dir)
+    for msg in problems:
+        print("WARNING " + msg)
+    formulas = ordered_formulas(plan, load_json(gdir / "formulas.json") or {})
     parts, toc, missing = [], [], []
     for it in plan.get("items", []):
         out = gdir / it.get("output", "")
@@ -2776,7 +2859,7 @@ def cmd_assemble(course_dir: Path) -> int:
                 (gdir / "exam-traps.md").write_text(traps, encoding="utf-8")
                 parts.append(demote_headings(traps.strip()))
         toc.append(f"- {it['id']} · {it.get('title', '')}")
-        parts.append(demote_headings(read_text(out).strip()))
+        parts.append(demote_headings(add_after_formulas(read_text(out).strip(), analogies_md(plan, it["id"], formulas, analogies)).strip()))
     if not parts:
         sys.exit("Nothing to assemble yet.")
     today = datetime.date.today().isoformat()

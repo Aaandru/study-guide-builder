@@ -22,6 +22,7 @@ you the course folder and the chapter ID (e.g. `Courses/Finance`, `C03`).
 - `<course>/_guide/bank/<ID>.json`: `{"unit": "<ID>", "items": [...]}`.
 - The `memory` field of each formula in `<course>/_guide/formulas/<ID>.json` (no other field).
   Keep memory aids that are already there and add the missing kinds.
+Leave `<course>/_guide/analogies/` alone: those texts are for the PDF, not the app.
 
 ## Rules
 - Compute every number (mcq explanations, `apply` answers, memory-aid examples) with a

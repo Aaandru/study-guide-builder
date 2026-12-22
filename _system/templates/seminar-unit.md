@@ -7,6 +7,8 @@
 - Solve EVERY exercise in the seminar's order and numbering. If the budget can't hold
   them all, solve one of each type in full and put the rest in the "Solved like" table
   with their final answers (verified in code).
+- For every new formula also write a simple breakdown and an analogy in `analogies/<ID>.json`
+  (`_system/analogy-guide.md`). Only the PDF shows them; don't paste them into the chapter.
 - Headings are in English as shown; for a guide in another language write
   "<guide language> · English".
 - Exercise types listed in plan.json `exam_focus` get ` ⭐` in their heading.

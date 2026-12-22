@@ -52,6 +52,7 @@ README.md
 SECURITY.md
 THIRD_PARTY.md
 _system/agent-team.json
+_system/analogy-guide.md
 _system/app-content-guide.md
 _system/app/app.css
 _system/app/app.js
@@ -61,6 +62,9 @@ _system/app/ui.js
 _system/desktop/app_host.py
 _system/desktop/app_icon.ico  sha256:d40f6fd5a8799fcaf0497bad55ac7accd467653f34cdde3dfa60a0a31ccbf3d1
 _system/desktop/make_icon.py
+_system/example/Corporate Finance (sample)/_guide/analogies/C01.json
+_system/example/Corporate Finance (sample)/_guide/analogies/C02.json
+_system/example/Corporate Finance (sample)/_guide/analogies/C03.json
 _system/example/Corporate Finance (sample)/_guide/bank/C01.json
 _system/example/Corporate Finance (sample)/_guide/bank/C02.json
 _system/example/Corporate Finance (sample)/_guide/bank/C03.json

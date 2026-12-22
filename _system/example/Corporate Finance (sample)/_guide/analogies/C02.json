@@ -1,0 +1,15 @@
+{
+ "unit": "C02",
+ "analogies": [
+  {
+   "id": "F-C02-01",
+   "breakdown": "The safe rate, plus beta times the extra return the market pays for risk.",
+   "analogy": "A taxi fare: $r_f$ is the start price, the market premium is the price per kilometre, and beta is the kilometres you travel."
+  },
+  {
+   "id": "F-C02-02",
+   "breakdown": "Average the cost of equity and the cost of debt by their share of the money. Debt counts at $(1-T)$ because interest lowers the tax.",
+   "analogy": "Mixing two paints by price per litre when the shop refunds part of the price of one: the more of that one you use, the cheaper the mix."
+  }
+ ]
+}

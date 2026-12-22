@@ -9,6 +9,8 @@
 - Every exercise in the lecture is re-solved in full, or (budget tight) one of each
   type in full plus a "Solved like" table (see the seminar template).
 - New formulas go in `formulas/<ID>.json` before their ID is used in the text.
+- For every new formula also write a simple breakdown and an analogy in `analogies/<ID>.json`
+  (`_system/analogy-guide.md`). Only the PDF shows them; don't paste them into the chapter.
 - Topics listed in plan.json `exam_focus` get more space, an exam-style worked example and
   ` ⭐` at the end of their heading, so the student sees what the exam tests.
 

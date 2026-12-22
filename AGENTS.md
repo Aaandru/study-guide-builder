@@ -34,6 +34,8 @@ review from the app's progress) · `/study-schedule` (day-by-day plan + `.ics`).
    answered blind by a second model (`question-checker` subagent, `guide.py judge`).
 5. **Formulas** get stable IDs (`F-C03-02`) in `_guide/formulas/<unit>.json`. The text
    cites IDs. `formulas.json` and `question_bank.json` are generated: never edit them.
+   Every formula also gets a simple breakdown and an analogy in `_guide/analogies/<unit>.json`,
+   for the PDF only, never the app (`_system/analogy-guide.md`).
 6. **Active recall.** Answers go in collapsed callouts (`> [!success]- Answer`).
 7. **Pages.** Keep each item within its `plan.json` budget (+15% at most). The whole PDF
    stays under 100 pages.

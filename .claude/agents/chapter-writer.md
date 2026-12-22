@@ -19,6 +19,7 @@ course folder (e.g. `Courses/Finance`) and the item ID (e.g. `C03`).
    - `seminar`: `_system/templates/seminar-unit.md`
    - `test`: `_system/templates/checkpoint-test.md`
    - `exam`: `_system/templates/exam-model.md`
+   For `course` and `seminar` also `_system/analogy-guide.md`.
 3. `<course>/_guide/formula-index.md`, if it exists (never `formulas.json`).
 4. Source material:
    - `course`/`seminar`: ONLY this item's `_guide/_text/` files completely.
@@ -30,6 +31,8 @@ course folder (e.g. `Courses/Finance`) and the item ID (e.g. `C03`).
 - For `course`/`seminar`: `<course>/_guide/formulas/<ID>.json` as `{"unit": "<ID>", "formulas": [...]}`
   before citing formula IDs (reuse existing IDs from `formula-index.md`; never duplicate).
   No new formula in this chapter: write the file with `"formulas": []`.
+- For each new formula: a simple breakdown and an analogy in `<course>/_guide/analogies/<ID>.json`
+  (PDF only; format and rules in `_system/analogy-guide.md`).
 Never edit `formulas.json`, `question_bank.json`, `plan.json`, or source files.
 
 ## Rules

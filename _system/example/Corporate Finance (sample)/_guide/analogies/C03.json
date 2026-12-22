@@ -1,0 +1,10 @@
+{
+ "unit": "C03",
+ "analogies": [
+  {
+   "id": "F-C03-01",
+   "breakdown": "Discount every coupon by its own number of years, discount the face value from the last year, then add.",
+   "analogy": "A tree you rent for $n$ years: you get fruit every year and the wood at the end. The price today is the value of both."
+  }
+ ]
+}

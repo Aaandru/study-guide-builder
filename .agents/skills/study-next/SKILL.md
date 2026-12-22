@@ -42,6 +42,8 @@ Follow the template. Course and seminar: always write per-chapter files
 `_system/app-content-guide.md`) and `_guide/bank/<ID>.json` (`{"unit": "<ID>", "items": [...]}`)
 before citing IDs; reuse existing IDs, never duplicate. Never write directly to the merged
 `formulas.json` / `question_bank.json` or invent other folders like `_fragments/`.
+For every new formula also write a simple breakdown and an analogy in `_guide/analogies/<ID>.json`
+(rules: `_system/analogy-guide.md`). `guide.py` prints them in the PDF; the app never gets them.
 Then hand the app content to the `app-content-writer` subagent with the course folder and
 the item ID (no subagents: do it yourself from the finished chapter, following
 `_system/app-content-guide.md`).
@@ -56,7 +58,7 @@ delete it once done. Without subagents, skip this step and say so
 in the report: a model checking its own questions misses most of its own errors.
 
 **cheatsheet:** search every unit for its formulas heading (don't read whole units),
-add anything missing to the right `formulas/<ID>.json`, then run
+add anything missing to the right `formulas/<ID>.json` (and its analogy to `analogies/<ID>.json`), then run
 `guide.py cheatsheet "Courses/<Course>"`. Never write the cheatsheet by hand.
 
 ## After writing

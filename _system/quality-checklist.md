@@ -11,6 +11,8 @@ Each template's "Done when" list is the per-item check. For an audit also check:
   where lectures have competing methods; a self-explanation prompt per worked example;
   a faded (completion) variant, a spot-the-mistake (erroneous) variant, and a mixed variant
   per seminar; self-checks contain "why" questions; tests mix topics and earlier units.
+- **Formulas in simple words (PDF only):** every formula has a breakdown and an analogy in
+  `analogies/<ID>.json`; the picture moves the same way as the formula; none of it is in the app.
 - **App:** each chapter within the amounts in `app-content-guide.md`; exactly one right
   mcq option; distractors are real mistakes; memory aids mathematically correct.
 - **Budget and style:** every item within +15%; no padding; natural prose in the guide's language.
