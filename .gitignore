@@ -24,6 +24,7 @@ settings.local.json
 *.lnk
 *.db*
 /Study Hub.html
+.venv/
 __pycache__/
 node_modules/
 _build/

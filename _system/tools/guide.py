@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Helper for the study-guide workspace. Standard library only (Python 3.8+).
+"""Helper for the study-guide workspace. Standard library only (Python 3.10+).
 
 Usage:
   python _system/tools/guide.py status     "Courses/<Course>"

@@ -81,12 +81,29 @@ and run `python _system/tools/guide.py sync-agents`.
    keep your study material.
 2. If you downloaded the ZIP, open a terminal in the folder and run `git init`. Antigravity only recognises a folder
    as a workspace if it is a Git repository. Other agents don't need it.
-3. Check that Python works: `python --version` (or `py --version` on Windows). You need
-   Python 3.8 or newer. Then install the PDF text reader once: `pip install pypdf`.
+3. Check that Python works: `python --version` (on Windows also `py --version`, on Mac and Linux `python3 --version`).
+   You need **Python 3.10 or newer**; older versions stop with an error. The Python that comes with a Mac is often 3.9,
+   so get a newer one from [python.org](https://www.python.org/downloads/) if needed.
+   Then install the PDF text reader once:
+
+   **Windows:**
+   ```
+   pip install pypdf
+   ```
+   **Ubuntu, Debian and Mac.** These often have no `python` command, or refuse `pip install` with
+   `externally-managed-environment`. A virtual environment solves both. In the kit's folder:
+   ```
+   sudo apt install python3-venv git     # Ubuntu and Debian only
+   python3 -m venv .venv
+   source .venv/bin/activate
+   pip install pypdf
+   ```
+   Run `source .venv/bin/activate` again in each new terminal, before you start your agent from it.
+
    Optionally, also run `pip install pymupdf`. It saves image-only slides as pictures the
    agent can look at, and works better than the fallbacks.
-4. The PDF is printed with **Microsoft Edge** (built into Windows) or Google Chrome. You
-   don't need to install anything else.
+4. The PDF is printed with **Microsoft Edge** (built into Windows), Google Chrome or Chromium. On a Mac or Linux,
+   install one of them. Without one you still get the app, and can print the PDF by hand.
 5. Open the folder in your agent: Claude Code (`claude` in that folder), Codex (`codex`),
    Antigravity, Cursor or VS Code with Copilot. Type `/` (or `$` in Codex) and check that `/study-plan`, `/study-next`,
    `/study-all`, `/study-export` and `/study-check` appear. If they don't, run

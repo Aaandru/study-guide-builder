@@ -1,5 +1,10 @@
 # Changes
 
+## 1.4.1: setup steps that work on a clean computer
+- The kit needs Python 3.10 or newer. The README said 3.8, but older versions stop with an error.
+- The README has setup steps for Ubuntu, Debian and Mac, where `python` or `pip install` often fails. Git ignores the
+  `.venv/` folder they create.
+
 ## 1.4: formulas in simple words
 - The study guide PDF has a "Formulas in simple words" section in each chapter that introduces formulas: a plain breakdown
   and an everyday analogy for each one. The practice app does not show them.
