@@ -13,7 +13,7 @@
       "type": ["object", "null"],
       "properties": {
         "duration_min": {"type": "number"},
-        "structure": {"type": "string", "description": "e.g. 'Subiectul I theory 3p, II-III problems 6p, 1p oficiu'"},
+        "structure": {"type": "string", "description": "e.g. 'Part I theory 3p, Parts II-III problems 6p, 1p for free'"},
         "allowed_materials": {"type": "string"},
         "source": {"type": "string", "description": "File the format was taken from, or 'student' or 'default'"}
       }
