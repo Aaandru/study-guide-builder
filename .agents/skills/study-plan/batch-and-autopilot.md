@@ -4,8 +4,8 @@
 
 Use batch mode when the student asks you to plan several or all courses in one go, for
 example inside an autonomous or goal mode (Antigravity `/goal`, `/teamwork`, or an
-agent told to keep going until done). Do steps 1-7 of `SKILL.md` for each course, but do
-not stop at step 8:
+agent told to keep going until done). Do steps 1-7 of `SKILL.md` for each course (one
+`course-planner` subagent per course; they may run in parallel), but do not stop at step 8:
 - Leave `"approved": false`.
 - Write that course's questions to `_guide/plan-questions.md`. Under each question,
   give your recommended answer and an empty `Answer:` line.

@@ -5,6 +5,10 @@ description: Writes a short targeted review for one course from the practice app
 
 # /study-review: targeted review from your app results
 
+**Who does the work:** you do steps 1 and 2 and "Finish". Give the rest to the
+`review-writer` subagent with the course folder and the next free review number. No
+subagents: do it yourself (see "Team" in `AGENTS.md`).
+
 ## Before writing
 1. Pick the course the student named. If none was named, ask which one.
 2. Run `python _system/tools/guide.py weak "Courses/<Course>"`.

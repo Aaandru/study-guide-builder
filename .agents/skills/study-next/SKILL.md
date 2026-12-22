@@ -8,6 +8,11 @@ description: Writes the next pending chapter of an approved study-guide plan (on
 One item per run, so the student can read it before the next. `/study-all` runs these
 same steps without stopping.
 
+**Who does the work:** do steps 1 and 2 below. Then, except for the cheatsheet, give the
+item to the `chapter-writer` subagent with the course folder and ID; it covers steps 3 and
+4 and the chapter with its formulas. Carry on from "app content" when it replies. No
+subagents: do every step yourself (see "Team" in `AGENTS.md`).
+
 ## Before writing
 1. Course: the one named, else the only course with pending items (several: ask).
 2. `python _system/tools/guide.py next "Courses/<Course>"` (compact manifest for the next
@@ -42,8 +47,8 @@ the item ID (no subagents: do it yourself from the finished chapter, following
 `_system/app-content-guide.md`).
 
 **Blind check (course and seminar).** Run `guide.py judge "Courses/<Course>" <ID>`, give
-the sheet to the `question-checker` subagent (a different, cheaper model answers without
-the key), then run the same command again. Fix every `CHECK` line: the key, the question
+the sheet to the `question-checker` subagent (it answers without the key, on a different
+model where the tool allows it), then run the same command again. Fix every `CHECK` line: the key, the question
 or the chapter is wrong, or the question is ambiguous. `guide.py judge` auto-deletes
 `_build/judge-<ID>.answers.json` when all items pass; if you fixed `CHECK` lines, delete
 it once done. Without subagents, skip this step and say so

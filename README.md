@@ -42,18 +42,37 @@ The pictures show a small made-up course in English with example progress. No re
 
 It works with any AI agent that can read a project folder, and with chat apps:
 
-| Agent | Rules file it reads | Skills it uses | How to run a step | Cheap-model helper |
+| Agent | Rules file it reads | Skills it uses | How to run a step | Its own agents, models picked for you |
 |---|---|---|---|---|
-| **Claude Code** | `CLAUDE.md` (imports `AGENTS.md`) | `.claude/skills/` (pointers to `.agents/skills/`) | `/study-next` | yes: `.claude/agents/`, Haiku |
-| **Codex** (CLI, IDE, ChatGPT desktop app) | `AGENTS.md` | `.agents/skills/` | pick it in the skill list (`$study-next`) or ask "run study-next" | does the work itself |
-| **Antigravity** (app, IDE, `agy` CLI) | `AGENTS.md` | `.agents/skills/` | `/study-next` | yes: `.agents/agents/`, Flash |
-| **Cursor** | `AGENTS.md` | `.agents/skills/` | type `/` and pick it, or ask by name | does the work itself |
+| **Claude Code** | `CLAUDE.md` (imports `AGENTS.md`) | `.claude/skills/` (pointers to `.agents/skills/`) | `/study-next` | yes: `.claude/agents/`, Opus, Sonnet and Haiku |
+| **Codex** (CLI, IDE, ChatGPT desktop app) | `AGENTS.md` | `.agents/skills/` | pick it in the skill list (`$study-next`) or ask "run study-next" | yes: `.codex/agents/`, your model with more or less reasoning |
+| **Antigravity** (app, IDE, `agy` CLI) | `AGENTS.md` | `.agents/skills/` | `/study-next` | yes: `.agents/agents/`, Pro and Flash |
+| **Cursor** | `AGENTS.md` | `.agents/skills/` | type `/` and pick it, or ask by name | it reads `.claude/agents/`; which model it uses is up to Cursor |
 | **GitHub Copilot** (VS Code agent mode, CLI) | `AGENTS.md` | `.agents/skills/` | type `/` and pick it, or ask by name | does the work itself |
 | **ChatGPT, Claude.ai or Gemini in the browser** | see [CHAT-MODE.md](CHAT-MODE.md) | | | |
 
 There is one source of truth: `AGENTS.md` and `.agents/`. The Claude Code files are
-generated from them. If you edit a skill, run `python _system/tools/guide.py sync-agents`
-to refresh them.
+generated from them, and so are the Codex agents in `.codex/agents/`. If you edit a skill,
+run `python _system/tools/guide.py sync-agents` to refresh them.
+
+### The agents choose themselves
+
+You only type the command. The kit starts the right agent for each job, on a model that
+suits it:
+
+| Job | Agent | Claude Code | Antigravity | Codex reasoning |
+|---|---|---|---|---|
+| Plan the course | `course-planner` | Opus, high effort | Pro | high |
+| Write each chapter, test and exam | `chapter-writer` | Opus, high effort | Pro | high |
+| Write the app's questions | `app-content-writer` | Sonnet, medium effort | Flash | medium |
+| Answer them without the key | `question-checker` | Haiku | Flash | low |
+| Audit the finished guide | `guide-auditor` | Opus, high effort | Pro | high |
+| Write a targeted review | `review-writer` | Opus, high effort | Pro | high |
+
+If your plan or tool lacks a model, the kit moves to the next one down, then to the model of
+your chat. Without agents, the chat does every job itself and skips only the blind check.
+To change a model (for example, to use less of your quota), edit `_system/agent-team.json`
+and run `python _system/tools/guide.py sync-agents`.
 
 ## One-time setup
 
@@ -240,10 +259,10 @@ The kit is built to spend tokens on thinking, not on re-reading:
 | **Short, read-once instructions** | `AGENTS.md` (always loaded) is half its old size. Each template carries its own "How to write it" and "Done when" lists, so an item needs only the skill, the style guide and one template, each read once per session. About 45% fewer instruction tokens per chapter than before. |
 | **Formula index** | The agent reads a one-line-per-formula index, not the full formula registry. |
 | **Small files** | App data is stored per chapter (`bank/C03.json`, `formulas/C03.json`). Many agents read at most about 45 KB per read, and these files stay well under that. |
-| **Cheaper model for app content** | The `app-content-writer` subagent runs on a fast, cheap model (Haiku in Claude Code, Flash in Antigravity) and works from the finished chapter, not the PDFs. |
+| **Lighter models for lighter jobs** | App questions and the blind check run on lighter models than the chapters (Sonnet and Haiku in Claude Code, Flash in Antigravity), and work from the finished chapter, not the PDFs. |
 | **Tests and exam from a digest** | `guide.py digest` prints each finished chapter's key takeaways, formula IDs, solved-exercise answers and the app questions already used. Tests, the exam model and `/study-review` read that instead of whole chapters (typically 3-6x fewer tokens). |
 | **Single-item commands** | `guide.py next`, `set-status` and `finish` return just the next item's ~200-token manifest, flip status, and bundle scoped `validate` + `coverage` + `pages` + `commit` so agents never re-read `plan.json` (~5K+ tokens) twice per chapter. |
-| **Isolated chapter writer** | In `/study-all`, the `chapter-writer` subagent writes each chapter in a fresh context instead of accumulating every chapter's PDF text in one growing thread ($O(N)$ instead of $O(N^2)$). |
+| **Isolated chapter writer** | The `chapter-writer` subagent writes each chapter in a fresh context instead of accumulating every chapter's PDF text in one growing thread ($O(N)$ instead of $O(N^2)$). |
 | **Self-contained subagent** | The app-content writer reads one compact guide instead of the guide plus two JSON schemas. |
 | **Python does the mechanical work** | Validation, page counts, formula sheets, the PDF and the app cost zero tokens. |
 | **Progress on disk** | `plan.json` holds the state, so starting a fresh chat loses nothing. Do it whenever a chat gets long. |
@@ -252,10 +271,9 @@ The kit is built to spend tokens on thinking, not on re-reading:
 
 | Work | Model |
 |---|---|
-| `/study-plan` | A fast model is fine (Gemini Flash, Claude Sonnet or Haiku, a "mini" OpenAI model) |
-| Lectures and seminars (`/study-next`, `/study-all`) | Your agent's strongest model, or high reasoning effort, because this is where exercises get solved |
-| Mock exam, `/study-check` | The strongest model |
-| App content | Automatic in Claude Code (Haiku) and Antigravity (Flash). Other agents do it themselves |
+| Claude Code, Antigravity | A mid-size model is enough: it only coordinates, and each agent brings its own model |
+| Codex | The model you want the chapters written with, because its agents use the same one |
+| Tools without agents | The strongest model, or high reasoning effort, because this is where exercises get solved |
 
 **Usage log:** `guide.py usage "Courses/Finance"` (also run by export) writes
 `_guide/usage.md`, an estimate of the tokens each chapter read and wrote. For your real
@@ -340,10 +358,15 @@ Study Guides/
   .agents/skills/
     study-plan/  study-next/  study-all/  study-export/  study-check/  study-review/  study-schedule/
   .agents/agents/
-    chapter-writer.md               isolated single-chapter worker used by /study-all
-    app-content-writer.md           cheap-model subagent that writes each chapter's app content
-    question-checker.md             cheap-model subagent that answers each chapter's questions blind
+    course-planner.md               drafts the plan
+    chapter-writer.md               writes one chapter, test or exam
+    app-content-writer.md           writes each chapter's app content
+    question-checker.md             answers each chapter's questions blind
+    guide-auditor.md                audits the finished guide
+    review-writer.md                writes a targeted review
+  .codex/agents/                    Codex copies of the agents (generated by guide.py sync-agents)
   _system/
+    agent-team.json                 which model each agent runs on
     app/                            the practice-app engine (same for every course)
     ui/                             source of the app's interface (Libraries.dev, Bencho, shadcn/ui)
     pdf/                            PDF print template

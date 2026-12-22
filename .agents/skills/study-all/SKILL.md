@@ -22,9 +22,9 @@ Same output and quality as repeating `/study-next`, without stopping between ite
      1. Run `guide.py set-status "Courses/<Course>" <ID> in_progress`.
      2. For `cheatsheet`, run `guide.py cheatsheet "Courses/<Course>"` directly.
         Otherwise invoke a fresh **`chapter-writer`** subagent with `<course>` and `<ID>`.
-     3. For `course`/`seminar`, invoke **`app-content-writer`** (`flash`) with `<course>`
+     3. For `course`/`seminar`, invoke **`app-content-writer`** with `<course>`
         and `<ID>`, then run `guide.py judge "Courses/<Course>" <ID>` → invoke
-        **`question-checker`** (`flash`) → run `guide.py judge` again and fix `CHECK` lines.
+        **`question-checker`** → run `guide.py judge` again and fix `CHECK` lines.
         *(Pipelining: `app-content-writer` for `N` may run in parallel with `chapter-writer`
         for `N+1`.)*
      4. Run `guide.py finish "Courses/<Course>" <ID>` (scoped validate + coverage + pages +
@@ -36,7 +36,8 @@ Same output and quality as repeating `/study-next`, without stopping between ite
 3. When all items are done: `guide.py export "Courses/<Course>"` (validate, cheatsheet,
    PDF, app, `usage.md`). Over 100 pages → shorten the longest units first (repeated
    theory, never solved steps), export again.
-4. Follow `.agents/skills/study-check/SKILL.md` and fix every ERROR row.
+4. Follow `.agents/skills/study-check/SKILL.md` (it uses the `guide-auditor` subagent) and
+   fix every ERROR row.
 
 ## Stop early only if
 - a source can't be read and the item depends on it (log it, skip, continue);

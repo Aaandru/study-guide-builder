@@ -3,7 +3,10 @@
 
 .agents/agents/app-content-writer.md
 .agents/agents/chapter-writer.md
+.agents/agents/course-planner.md
+.agents/agents/guide-auditor.md
 .agents/agents/question-checker.md
+.agents/agents/review-writer.md
 .agents/skills/study-all/SKILL.md
 .agents/skills/study-check/SKILL.md
 .agents/skills/study-export/SKILL.md
@@ -14,7 +17,10 @@
 .agents/skills/study-schedule/SKILL.md
 .claude/agents/app-content-writer.md
 .claude/agents/chapter-writer.md
+.claude/agents/course-planner.md
+.claude/agents/guide-auditor.md
 .claude/agents/question-checker.md
+.claude/agents/review-writer.md
 .claude/skills/study-all/SKILL.md
 .claude/skills/study-check/SKILL.md
 .claude/skills/study-export/SKILL.md
@@ -22,6 +28,12 @@
 .claude/skills/study-plan/SKILL.md
 .claude/skills/study-review/SKILL.md
 .claude/skills/study-schedule/SKILL.md
+.codex/agents/app-content-writer.toml
+.codex/agents/chapter-writer.toml
+.codex/agents/course-planner.toml
+.codex/agents/guide-auditor.toml
+.codex/agents/question-checker.toml
+.codex/agents/review-writer.toml
 .gitattributes
 .githooks/pre-commit
 .githooks/pre-push
@@ -39,6 +51,7 @@ LICENSE
 README.md
 SECURITY.md
 THIRD_PARTY.md
+_system/agent-team.json
 _system/app-content-guide.md
 _system/app/app.css
 _system/app/app.js

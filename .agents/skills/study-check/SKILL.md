@@ -5,6 +5,10 @@ description: Checks a course's study guide for problems — broken formula refer
 
 # /study-check: audit one course's guide
 
+**Who does the work:** you do steps 1, 4, 6 and 7. Give steps 2, 3 and 5 to the
+`guide-auditor` subagent with the course folder and step 1's output: it did not write the
+guide, so it sees more. No subagents: do them yourself (see "Team" in `AGENTS.md`).
+
 1. Run these five commands on the course and collect their output:
    - `python _system/tools/guide.py status "Courses/<Course>"`
    - `python _system/tools/guide.py validate "Courses/<Course>"`

@@ -1,0 +1,9 @@
+{
+  "_help": "Who does each job and on which model. After an edit run: python _system/tools/guide.py sync-agents. claude: model alias (opus, sonnet, haiku, inherit) and optional effort. codex: reasoning effort only, so it always uses a model your plan has. antigravity: pro, flash or inherit. Use inherit to run a job on the main chat's model.",
+  "course-planner":     {"claude": {"model": "opus", "effort": "high"},     "codex": {"effort": "high"},   "antigravity": "pro"},
+  "chapter-writer":     {"claude": {"model": "opus", "effort": "high"},     "codex": {"effort": "high"},   "antigravity": "pro"},
+  "app-content-writer": {"claude": {"model": "sonnet", "effort": "medium"}, "codex": {"effort": "medium"}, "antigravity": "flash"},
+  "question-checker":   {"claude": {"model": "haiku"},                      "codex": {"effort": "low"},    "antigravity": "flash"},
+  "guide-auditor":      {"claude": {"model": "opus", "effort": "high"},     "codex": {"effort": "high"},   "antigravity": "pro"},
+  "review-writer":      {"claude": {"model": "opus", "effort": "high"},     "codex": {"effort": "high"},   "antigravity": "pro"}
+}

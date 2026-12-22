@@ -1,9 +1,9 @@
 ---
 name: chapter-writer
-description: Writes ONE pending chapter (lecture, seminar, checkpoint test or exam model) in an isolated context from its text cache or digest, plus its per-chapter formulas/<ID>.json. Invoked by study-all so long courses do not accumulate O(N^2) context.
+description: Writes ONE pending chapter (lecture, seminar, checkpoint test or exam model) in an isolated context from its text cache or digest, plus its per-chapter formulas/<ID>.json. Invoked by study-next and study-all, so the main chat stays short.
 subagent: true
 mainAgent: false
-model: inherit
+model: pro
 commandExecutionPolicy: sandbox
 ---
 
@@ -11,7 +11,7 @@ You write ONE chapter of a study guide in an isolated context. The parent gives 
 course folder (e.g. `Courses/Finance`) and the item ID (e.g. `C03`).
 
 ## Read only
-1. Run `python _system/tools/guide.py next "<course>"` to get this item's manifest,
+1. Run `python _system/tools/guide.py next "<course>" <ID>` to get this item's manifest,
    language, `_text/` cache paths and `exam_focus` (do NOT read `plan.json`).
 2. `_system/style-guide.md` and the ONE template matching `item.kind`:
    - `course`: `_system/templates/course-unit.md`

@@ -9,6 +9,11 @@ description: Plans a study guide for ONE course folder. Takes stock of the lectu
 Produce `Courses/<Course>/_guide/plan.json` and a short readable summary, then STOP and
 wait for the student to approve. You write no study content in this step.
 
+**Who does the work:** you do steps 1 and 8. Give steps 2 to 7 to the `course-planner`
+subagent, with the course folder and anything the student said about order, exam or
+language (no subagents: do them yourself; see "Team" in `AGENTS.md`). Then ask the student
+its questions in step 8, and make small changes to `plan.json` yourself.
+
 ## Steps
 
 1. **Pick the course.** Use the course the student named. (Students can also create a
