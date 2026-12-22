@@ -14,7 +14,7 @@ You write ONE targeted review. The parent gives you the course folder (e.g.
 1. Read `.agents/skills/study-review/SKILL.md`. Do steps 3 and 4 of "Before writing", then
    "Write" and "Feed the app". The parent does the rest.
 2. Recompute every number with a short Python script before you write it.
-3. Run `python _system/tools/guide.py validate "<course>"` and fix every ERROR in the files
+3. Run `python _system/tools/guide.py validate "<course>" --unit <ID>` per changed chapter and fix every ERROR in the files
    you changed.
 
 ## Write only

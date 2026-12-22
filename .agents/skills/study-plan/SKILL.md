@@ -29,7 +29,8 @@ its questions in step 8, and make small changes to `plan.json` yourself.
    for each file, record the name, its type (lecture, seminar, past exam or model,
    syllabus, other), its number if it has one, and its pages. Confirm the type and topic
    by reading only the first page or two of its text in `_guide/_text/`. Do not trust
-   the filename alone, and do not read whole files at this stage.
+   the filename alone, and do not read whole lectures at this stage (step 6 names the
+   few files to read in full).
    - Use the token sizes from extract when you split the page budget in step 5:
      bigger sources usually need more pages.
    - Signals for lectures: "Lecture", "L1", "Chapter", "Slides", or the same in the course's language.
@@ -57,12 +58,14 @@ its questions in step 8, and make small changes to `plan.json` yourself.
    - Each test with its answer key: 2-4 pages, plus about 1 page for the formula sheet
      that is printed automatically before it.
    - The remaining pages go to lectures and seminars in proportion to how dense their
-     sources are. A seminar full of exercises usually earns more pages than its lecture.
+     sources are, with at least 3 pages each: a chapter with solved exercises, prompts and
+     answers does not fit in less. If that breaks the 95-page total, merge short, related files
+     into one item. A seminar full of exercises usually earns more pages than its lecture.
 
 6. **Find the exam format and what the exam actually asks.** Use a past exam, an exam
    model or the syllabus if one exists. Otherwise leave `exam_format` empty and ask the
    student in step 8. If there are past exams, assignments or seminar problem sets, read
-   them and list in `exam_focus` (plan.json) the 5-15 topics or problem types they test,
+   those in full and list in `exam_focus` (plan.json) the 5-15 topics or problem types they test,
    each as `"<topic> (<file>)"`. Give the chapters that teach them more pages. Past
    exams show what is examined far better than the lecture's own emphasis.
 

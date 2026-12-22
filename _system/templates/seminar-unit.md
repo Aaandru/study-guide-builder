@@ -22,7 +22,7 @@
 
 # S03 · <Seminar title>
 
-> Source: <exact filename>, pages <a-b> · Theory in: C03
+> Source: <exact filename>, pages <a-b, or question numbers for a Word file> · Theory in: C03
 
 ## Quick recap
 <At most 6 lines: the concepts and formula IDs this seminar uses.>

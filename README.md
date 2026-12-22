@@ -103,7 +103,7 @@ Courses/
     Exam 2025.pdf           <- optional, but it makes the mock exam match the real one
 ```
 
-PDFs work best, though `guide.py extract` also reads `.pptx` and `.docx` directly (export older `.ppt`, `.doc` and `.xlsx` files to PDF first). The agent writes only
+PDFs work best, though `guide.py extract` also reads `.pptx`, `.docx`, `.xlsx` and `.xls` directly, equations included (export older `.ppt` and `.doc` files to PDF first). The agent writes only
 into `Courses/<course>/_guide/` and never changes your files.
 
 ## Two ways to build a guide

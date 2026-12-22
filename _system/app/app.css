@@ -609,6 +609,34 @@ th { color: var(--text-muted); font-size: 12.8px; }
 }
 @media (width <= 1400px) { .app-status:has(.chip-test:not([hidden])) .chip-exam { display: none; } }
 @media (width <= 720px) { .chip-ready { display: none; } }
+/* The page itself never scrolls sideways: long words wrap, wide formulas and tables scroll in their own box. */
+.unit-picker { display: none; }
+.unit-picker select { width: 100%; }
+.math-display { overflow-y: hidden; }
+.page {
+  min-width: 0;
+  :is(p, li, td, h1, h2, h3, code, .field-hint) { overflow-wrap: anywhere; }
+  pre { overflow-x: auto; }
+  fieldset { min-width: 0; }
+}
+@media (width <= 900px) {
+  .unit-sidebar { display: none; }
+  .unit-picker { display: grid; gap: 6px; }
+}
+@media (width <= 720px) {
+  .app-bar { position: static; }
+  .app-pages {
+    flex-wrap: nowrap;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    > *, ul { flex: none; flex-wrap: nowrap; }
+  }
+  .page {
+    :is(input, select, textarea) { max-width: 100%; }
+    .katex:not(.katex-display > .katex) { display: inline-block; max-width: 100%; overflow: auto hidden; vertical-align: middle; }
+  }
+}
 
 :is(a, button, input, summary):focus-visible:where(:not(.ui :not(.ui-slot *))), :is(select, textarea):focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) {

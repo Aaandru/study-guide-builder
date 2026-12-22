@@ -15,11 +15,14 @@ description: Builds a day-by-day study plan across all courses around the studen
    - chapters already studied, if any.
 2. **Write `planner/exams.json`** in the format of `planner/exams.example.json`. Leave
    `minutes_per_page` (12) and `review_minutes` (30) as they are unless the student asks.
+   Dates are `YYYY-MM-DD` (`10.01.2027`, day first, also works) and times `HH:MM`.
    Use `completed` for chapters already studied: `{"Finance": ["C01", "S01"]}`.
 3. Run `python _system/tools/guide.py schedule`. It writes:
    - `planner/study-plan.md`: a day-by-day plan;
    - `planner/study-plan.ics`: calendar events;
    - `planner/study-plan.json`: the plan shown on the Study Hub's Today screen.
+   Each course's mock exam and final review are placed first, then the chapters. Past days
+   and exam hours stay free.
 4. If it prints WARNINGs (not enough time before an exam), explain the shortfall in one
    line per course and offer three fixes: start earlier, add minutes, or mark chapters
    as known. Apply the one the student chooses and run the command again.

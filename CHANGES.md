@@ -1,5 +1,27 @@
 # Changes
 
+## 1.3: fixes from a stress test
+
+### Practice app and Study Hub
+- Two open windows no longer overwrite each other's progress: every answer is merged, not replaced.
+- Importing a wrong file is refused, an import can be undone, and the desktop app keeps backups.
+- A running test survives a reload. Numbers such as `550,000`, `1.234,56` or `12%` are read correctly.
+- Drills with fresh numbers no longer show the old numbers in their text.
+- Rebuild `Study Hub.exe` once (`guide.py desktop-build`) to get its part of the fixes. An older .exe still works.
+
+### Study guide PDF
+- Wide formulas are made smaller instead of being cut off at the edge. Questions with a formula in their title are
+  shown whole. Long tables continue on the next page.
+- A guide a little over 100 pages is printed at 95-85% text size.
+
+### guide.py
+- `extract` reads equations in Word and PowerPoint files, and no longer drops short lines such as `4712 = 442`.
+- `validate` draws every formula and text the way the PDF and app do, and reports what would look broken. It also finds
+  cited pages that don't exist and drills whose text repeats a changing number.
+- `finish` refuses missing chapters and chapters over budget (`--over` accepts one on purpose).
+- `schedule` puts the mock exam and final review first, never plans over an exam or past 23:00, and explains bad dates.
+- `weak` works with progress from Study Hub and from exported files. `judge` keeps a record of checked chapters.
+
 ## 1.2: English by default
 - The sample course, the templates and the examples are now in English. Guides are still written in your files' language.
 

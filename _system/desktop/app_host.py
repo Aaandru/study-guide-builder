@@ -46,6 +46,75 @@ def now_iso() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 
 
+# ---------- merging the changes of two open windows ----------
+# Keep in step with mergeEntry and applyChanges in _system/app/app.js.
+
+LISTS = {"log": 3000, "exams": 0, "testHistory": 30}      # how many entries are kept (0 = all)
+COUNTERS = ("seen", "correct", "sureWrong", "attempts", "s", "f")
+
+
+def _num(x) -> float:
+    return x if isinstance(x, (int, float)) and not isinstance(x, bool) else 0
+
+
+def merge_entry(section: str, was, mine, now):
+    """Add one entry's change (was -> mine) to the saved entry: counters add up, for the rest the newer answer wins."""
+    if now is None or was == now or mine == now:
+        return mine
+    if isinstance(mine, list) and isinstance(now, list):
+        return now + [x for x in mine if x not in now]
+    if not isinstance(mine, dict) or not isinstance(now, dict):
+        return mine
+    now_is_newer = _num(now.get("last")) > _num(mine.get("last"))
+    if section == "cards":
+        return now if now_is_newer else mine
+    was = was if isinstance(was, dict) else {}
+    newer, older = (now, mine) if now_is_newer else (mine, now)
+    out = {}
+    for f in [*older, *newer]:
+        if f in out:
+            continue
+        m, n = mine.get(f), now.get(f)
+        if f in COUNTERS:
+            out[f] = max(0, _num(n) + _num(m) - _num(was.get(f)))
+        elif f == "best":
+            out[f] = max(_num(m), _num(n))
+        elif isinstance(m, dict) and isinstance(n, dict):
+            out[f] = merge_entry("", was.get(f), m, n)
+        else:
+            out[f] = newer[f] if f in newer else older[f]
+    return out
+
+
+def apply_changes(state: dict, changes: dict) -> dict:
+    """The saved progress with one window's changes added: {"add": {list: [entries]}, "set": {section: {id: [old, new]} or [old, new]}}."""
+    out = dict(state) if isinstance(state, dict) else {}
+    for k, keep in LISTS.items():
+        fresh = (changes.get("add") or {}).get(k)
+        if not fresh:
+            continue
+        have = out.get(k) if isinstance(out.get(k), list) else []
+        have = have + [x for x in fresh if x not in have]
+        if k == "log":
+            have.sort(key=lambda x: _num(x.get("t")) if isinstance(x, dict) else 0)
+        out[k] = have[-keep:] if keep else have
+    for k, c in (changes.get("set") or {}).items():
+        if isinstance(c, list):
+            old, new = c
+            now = out.get(k)
+            if k == "newToday" and isinstance(now, dict) and isinstance(new, dict) and now.get("day") == new.get("day"):
+                before = _num(old.get("n")) if isinstance(old, dict) and old.get("day") == new.get("day") else 0
+                out[k] = {"day": new.get("day"), "n": _num(now.get("n")) + _num(new.get("n")) - before}
+            else:
+                out[k] = new
+            continue
+        section = dict(out[k]) if isinstance(out.get(k), dict) else {}
+        for key, (old, new) in c.items():
+            section[key] = merge_entry(k, old, new, section.get(key))
+        out[k] = section
+    return out
+
+
 class StudyDB:
     """Thread-safe SQLite store for progress, settings, and events."""
 
@@ -53,7 +122,7 @@ class StudyDB:
         self.db_path = db_path
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False, timeout=15)
         self._conn.execute("PRAGMA journal_mode=WAL;")
         self._conn.execute("PRAGMA synchronous=NORMAL;")
         self._init_schema()
@@ -83,8 +152,17 @@ class StudyDB:
                 );
                 CREATE INDEX IF NOT EXISTS idx_events_course_ts
                     ON study_events(course, ts);
+                CREATE TABLE IF NOT EXISTS state_backup (
+                    course TEXT PRIMARY KEY,
+                    state_json TEXT NOT NULL,
+                    saved_at TEXT NOT NULL
+                );
                 """
             )
+            try:    # counts the saves, so a window can tell that another one saved in between
+                self._conn.execute("ALTER TABLE course_state ADD COLUMN rev INTEGER NOT NULL DEFAULT 0")
+            except sqlite3.OperationalError:
+                pass    # the column is already there
             self._conn.commit()
 
     def close(self) -> None:
@@ -117,42 +195,96 @@ class StudyDB:
         except Exception:
             return None
 
-    def set_state(self, course: str, state: dict, events: list | None = None) -> None:
-        ts_str = now_iso()
-        raw = json.dumps(state, ensure_ascii=False)
+    def get_revs(self) -> dict:
         with self._lock:
+            return dict(self._conn.execute("SELECT course, rev FROM course_state").fetchall())
+
+    def get_backups(self) -> dict:
+        """The day on which each course's progress was replaced by an import or a reset."""
+        with self._lock:
+            rows = self._conn.execute("SELECT course, saved_at FROM state_backup").fetchall()
+        return {course: saved_at[:10] for course, saved_at in rows}
+
+    def _write_state(self, course: str, state: dict) -> None:
+        self._conn.execute(
+            """
+            INSERT INTO course_state (course, state_json, updated_at, rev)
+            VALUES (?, ?, ?, 1)
+            ON CONFLICT(course) DO UPDATE SET
+                state_json = excluded.state_json,
+                updated_at = excluded.updated_at,
+                rev = rev + 1
+            """,
+            (course, json.dumps(state, ensure_ascii=False), now_iso()),
+        )
+
+    def _read_state(self, course: str) -> tuple:
+        row = self._conn.execute("SELECT state_json, rev FROM course_state WHERE course = ?", (course,)).fetchone()
+        if not row:
+            return None, 0
+        try:
+            return json.loads(row[0]), row[1]
+        except Exception:
+            return None, row[1]
+
+    def _backup(self, course: str) -> None:
+        self._conn.execute(
+            """
+            INSERT OR REPLACE INTO state_backup (course, state_json, saved_at)
+            SELECT course, state_json, ? FROM course_state WHERE course = ?
+            """,
+            (now_iso(), course),
+        )
+
+    def _add_events(self, course: str, events: list | None) -> None:
+        for ev in events or []:
+            if not isinstance(ev, dict):
+                continue
+            ok_val = ev.get("ok")
+            extra = {k: v for k, v in ev.items() if k not in ("t", "kind", "id", "ok")}
+            key = (course, int(ev.get("t") or 0), str(ev.get("kind") or ""), str(ev.get("id") or ""))
+            if self._conn.execute(
+                "SELECT 1 FROM study_events WHERE course = ? AND ts = ? AND kind = ? AND item_id = ?", key
+            ).fetchone():
+                continue    # a save that was sent twice
             self._conn.execute(
-                """
-                INSERT INTO course_state (course, state_json, updated_at)
-                VALUES (?, ?, ?)
-                ON CONFLICT(course) DO UPDATE SET
-                    state_json = excluded.state_json,
-                    updated_at = excluded.updated_at
-                """,
-                (course, raw, ts_str),
+                "INSERT INTO study_events (course, ts, kind, item_id, ok, extra_json) VALUES (?, ?, ?, ?, ?, ?)",
+                (*key, None if ok_val is None else (1 if ok_val else 0),
+                 json.dumps(extra, ensure_ascii=False) if extra else None),
             )
-            if events:
-                for ev in events:
-                    if not isinstance(ev, dict):
-                        continue
-                    ok_val = ev.get("ok")
-                    ok_int = None if ok_val is None else (1 if ok_val else 0)
-                    extra = {k: v for k, v in ev.items() if k not in ("t", "kind", "id", "ok")}
-                    self._conn.execute(
-                        """
-                        INSERT INTO study_events (course, ts, kind, item_id, ok, extra_json)
-                        VALUES (?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            course,
-                            int(ev.get("t") or 0),
-                            str(ev.get("kind") or ""),
-                            str(ev.get("id") or ""),
-                            ok_int,
-                            json.dumps(extra, ensure_ascii=False) if extra else None,
-                        ),
-                    )
-            self._conn.commit()
+
+    def set_state(self, course: str, state: dict, events: list | None = None, backup: bool = False) -> int:
+        """Replace a course's progress; with backup, the previous progress is kept for restore(). Returns the revision."""
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            if backup:
+                self._backup(course)
+            self._write_state(course, state)
+            self._add_events(course, events)
+            return self._read_state(course)[1]
+
+    def merge_state(self, course: str, changes: dict, events: list | None, client_rev: int) -> tuple:
+        """Add one window's changes. Returns (revision, state), where state is None when no other window saved
+        since this one last heard from the database."""
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            state, rev = self._read_state(course)
+            merged = apply_changes(state or {}, changes)
+            self._write_state(course, merged)
+            self._add_events(course, events)
+            return self._read_state(course)[1], (merged if rev != client_rev else None)
+
+    def restore(self, course: str) -> tuple:
+        """Swap the progress with the copy kept at the last import or reset. Returns (state, revision)."""
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            row = self._conn.execute("SELECT state_json FROM state_backup WHERE course = ?", (course,)).fetchone()
+            if not row:
+                raise ValueError("There is no earlier progress to restore.")
+            state = json.loads(row[0])
+            self._backup(course)
+            self._write_state(course, state)
+            return state, self._read_state(course)[1]
 
     def get_settings(self) -> dict:
         with self._lock:
@@ -181,9 +313,17 @@ class StudyDB:
             return None
 
     def set_settings(self, settings: dict | None = None, theme: str | None = None) -> None:
+        """Save the given settings; the ones that are not named stay as they are."""
         ts_str = now_iso()
-        with self._lock:
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
             if isinstance(settings, dict):
+                row = self._conn.execute("SELECT value_json FROM app_settings WHERE key = 'settings'").fetchone()
+                try:
+                    old = json.loads(row[0]) if row else {}
+                except Exception:
+                    old = {}
+                settings = {**(old if isinstance(old, dict) else {}), **settings}
                 self._conn.execute(
                     """
                     INSERT INTO app_settings (key, value_json, updated_at)
@@ -205,7 +345,6 @@ class StudyDB:
                     """,
                     (json.dumps(theme), ts_str),
                 )
-            self._conn.commit()
 
     def get_stats(self) -> dict:
         with self._lock:
@@ -451,7 +590,9 @@ def make_handler(
             "initialCourse": initial_course,
             "settings": db.get_settings(),
             "theme": db.get_theme(),
+            "revs": db.get_revs(),      # read before the states: at worst a window then merges once more than needed
             "states": db.get_all_states(),
+            "backups": db.get_backups(),
             "workspaceCourses": list_workspace_courses(ws),
             "dbStats": db.get_stats(),
         }
@@ -483,6 +624,10 @@ def make_handler(
             self.end_headers()
             self.wfile.write(raw)
 
+        def _is_local(self) -> bool:
+            """Refuse other host names, so a web page cannot reach this server through a name that points here."""
+            return self.headers.get("Host", "").split(":")[0] in ("127.0.0.1", "localhost")
+
         def _check_token(self, query: dict) -> bool:
             hdr = self.headers.get("X-App-Token", "")
             qt = (query.get("token") or [""])[0]
@@ -498,7 +643,7 @@ def make_handler(
             return json.loads(raw.decode("utf-8"))
 
         def do_GET(self) -> None:
-            if self.headers.get("Host", "").split(":")[0] not in ("127.0.0.1", "localhost"):
+            if not self._is_local():
                 return self.send_error(403)
             parsed = urllib.parse.urlsplit(self.path)
             path = urllib.parse.unquote(parsed.path)
@@ -546,7 +691,7 @@ def make_handler(
             parsed = urllib.parse.urlsplit(self.path)
             path = urllib.parse.unquote(parsed.path)
             query = urllib.parse.parse_qs(parsed.query)
-            if not self._check_token(query):
+            if not self._is_local() or not self._check_token(query):
                 return self._send_json(403, {"ok": False, "error": "Invalid session token."})
             try:
                 body = self._read_body_json()
@@ -556,12 +701,23 @@ def make_handler(
             try:
                 if path == "/api/state":
                     course = str(body.get("course") or "").strip()
-                    state = body.get("state")
-                    if not course or not isinstance(state, dict):
+                    state, changes = body.get("state"), body.get("changes")
+                    if not course or not (isinstance(state, dict) or isinstance(changes, dict)):
                         return self._send_json(400, {"ok": False, "error": "Missing course or state."})
                     events = body.get("events") if isinstance(body.get("events"), list) else None
-                    db.set_state(course, state, events=events)
-                    return self._send_json(200, {"ok": True, "dbStats": db.get_stats()})
+                    newer = None
+                    if isinstance(changes, dict):
+                        rev, newer = db.merge_state(course, changes, events, int(body.get("rev") or 0))
+                    else:
+                        rev = db.set_state(course, state, events=events, backup=bool(body.get("replace")))
+                    reply = {"ok": True, "rev": rev, "dbStats": db.get_stats()}
+                    if newer is not None:
+                        reply["state"] = newer
+                    return self._send_json(200, reply)
+
+                if path == "/api/restore":
+                    state, rev = db.restore(str(body.get("course") or "").strip())
+                    return self._send_json(200, {"ok": True, "state": state, "rev": rev})
 
                 if path == "/api/settings":
                     settings = body.get("settings") if isinstance(body.get("settings"), dict) else None
@@ -667,6 +823,10 @@ def run_headless_check(url: str, token: str, ws: Path, db: StudyDB, out_path: st
             and tdb.get_theme() == "dark"
             and tdb.get_stats().get("events") == 1
         )
+        # Two windows that both started from revision 1: the second save must add to the first, not replace it
+        tdb.merge_state("_selftest", {"add": {}, "set": {"cards": {"a": [None, {"last": 1}]}}}, None, 1)
+        _, both = tdb.merge_state("_selftest", {"add": {}, "set": {"cards": {"b": [None, {"last": 2}]}}}, None, 1)
+        res["two_windows_ok"] = both is not None and sorted(both.get("cards", {})) == ["a", "b"] and both.get("mcq") == sample["mcq"]
         tdb.close()
 
     # Verify authenticated POST rejection without token
@@ -686,6 +846,7 @@ def run_headless_check(url: str, token: str, ws: Path, db: StudyDB, out_path: st
         res.get("desktop_boot_injected")
         and res.get("bootstrap_status") == 200
         and res.get("sqlite_roundtrip_ok")
+        and res.get("two_windows_ok")
         and res.get("auth_guard_ok")
     )
     text = json.dumps(res, ensure_ascii=False, indent=2)

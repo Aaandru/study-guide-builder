@@ -43,6 +43,7 @@
               "answer": {"type": "number"},
               "tolerance": {"type": "number", "default": 0.01},
               "expr": {"type": "string", "description": "Formula in input names using + - * / ** ( ) [ ] and exp, log, ln, sqrt, abs, pow, min, max, round, sum"},
+              "free_text": {"type": "boolean", "description": "true: the numbers written in student_prompt are constants, checked by the writer"},
               "vary": {
                 "type": "object",
                 "description": "Map of input name to [min, max] or [min, max, step] for fresh random draws in the app",

@@ -21,6 +21,7 @@ you the course folder and the chapter ID (e.g. `Courses/Finance`, `C03`).
 ## Write only
 - `<course>/_guide/bank/<ID>.json`: `{"unit": "<ID>", "items": [...]}`.
 - The `memory` field of each formula in `<course>/_guide/formulas/<ID>.json` (no other field).
+  Keep memory aids that are already there and add the missing kinds.
 
 ## Rules
 - Compute every number (mcq explanations, `apply` answers, memory-aid examples) with a
@@ -28,11 +29,12 @@ you the course folder and the chapter ID (e.g. `Courses/Finance`, `C03`).
 - Don't reuse exercises already solved in the chapter: new numbers.
 - Build a rich per-unit database so the Timed Test Arena & Study Track have real depth:
   aim for 8-12 `mcq` + 8-12 `recall` per lecture, 10-15 `mcq` + 6-10 `recall` per
-  seminar, and ≥2 `formula_drill` items per new formula (always setting `difficulty` 1-3
+  seminar, and ≥2 `formula_drill` items per new formula. A seminar without new formulas gets
+  ≥2 drills on the formulas it practises, with their existing IDs (always setting `difficulty` 1-3
   on `mcq` and `formula_drill`, spread across easy/medium/hard).
 - On scalar `apply` drills, include `numeric.expr` + `numeric.vary` (so the app can serve
   fresh numbers each time) and an `expected_answer` showing the worked method.
-- Run `python _system/tools/guide.py validate "<course>"` and fix every ERROR about
+- Run `python _system/tools/guide.py validate "<course>" --unit <ID>` and fix every ERROR about
   `bank/<ID>.json` or `formulas/<ID>.json`.
 - Reply in one line:
   `<ID>: <n> mcq, <n> recall, <n> feynman, <n> drills, memory aids for <n> formulas, validate OK`.

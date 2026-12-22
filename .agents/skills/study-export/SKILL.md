@@ -27,7 +27,8 @@ description: Rebuilds a course's deliverables — the full study guide PDF (all 
    - If the student asks to change the interface, read `_system/ui/README.md`, use components
      from these three libraries only, edit `_system/ui/src/`, rebuild, then run `guide.py app`
      for every finished course. Keep the saved-progress format unchanged.
-3. If the PDF has more than 100 pages, shorten the longest units (repeated theory
+3. A guide a little over 100 pages is printed at 95-85% text size by itself, and the
+   output says so: mention it in the report. If it is still over 100 pages, shorten the longest units (repeated theory
    first, never solved steps), then export again.
 4. If no browser was found, tell the student to open `_guide/_build/pdf/print.html`
    and print it to PDF (Ctrl+P → Save as PDF). The output is the same.

@@ -24,7 +24,9 @@
     chunks: "Break it into parts",
     example: "Tiny worked example"
   };
+  var _setSaved = {};
   var SET = loadSettings();
+  noteSettings();
 
   var TRACK_STATE = { unitId: "", type: "all", diff: "all", status: "all", showNotes: true, results: {}, drafts: {}, orders: {}, draws: {} };
   var ARENA = {
@@ -38,7 +40,8 @@
 
   // ---------- desktop SQLite bridge ----------
   var DESKTOP = (window.DESKTOP_BOOT && window.DESKTOP_BOOT.desktop) ? window.DESKTOP_BOOT : null;
-  var _dirtyCourses = {}, _saveTimers = {}, _settingsTimer = null;
+  var OLD_HOST = !!DESKTOP && !DESKTOP.revs;   // a Study Hub.exe from before the merging: it saves whole states only
+  var _dirtyCourses = {}, _saveTimers = {}, _settingsTimer = null, _settingsToSend = {}, _themeToSend = null;
 
   function desktopPost(path, payload, keepalive) {
     if (!DESKTOP) return Promise.resolve({ ok: false });
@@ -53,47 +56,152 @@
     if (!DESKTOP || !DESKTOP.workspaceCourses) return null;
     return DESKTOP.workspaceCourses.filter(function (c) { return c.name === name || c.folder === name; })[0] || null;
   }
-  function flushDesktopCourse(courseName, useBeacon) {
+  // The last copy of each course's progress that this window knows is saved (JSON text). What differs from it is what
+  // this window still has to add, so two open windows add to each other instead of overwriting each other.
+  var SAVED = {}, _events = {};
+
+  function parseJson(t) { try { return JSON.parse(t); } catch (e) { return null; } }
+  function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+  function isObj(x) { return !!x && typeof x === "object" && !Array.isArray(x); }
+  var LISTS = ["log", "exams", "testHistory"];
+  // The changes that turn `from` into `to`: per section, the entries that differ, each as [old value, new value].
+  function diffState(from, to) {
+    var out = { add: {}, set: {} }, any = false;
+    Object.keys(to).forEach(function (k) {
+      if (LISTS.indexOf(k) >= 0) {
+        var had = {};
+        (from[k] || []).forEach(function (x) { had[JSON.stringify(x)] = 1; });
+        var fresh = (to[k] || []).filter(function (x) { return !had[JSON.stringify(x)]; });
+        if (fresh.length) { out.add[k] = fresh; any = true; }
+      } else if (isObj(to[k]) && k !== "newToday" && k !== "examTarget") {
+        var old = isObj(from[k]) ? from[k] : {};
+        Object.keys(to[k]).forEach(function (id) {
+          if (same(old[id], to[k][id])) return;
+          (out.set[k] = out.set[k] || {})[id] = [old[id] === undefined ? null : old[id], to[k][id]]; any = true;
+        });
+      } else if (!same(from[k], to[k])) { out.set[k] = [from[k] === undefined ? null : from[k], to[k]]; any = true; }
+    });
+    return any ? out : null;
+  }
+  // Adds one entry's change to the saved entry: counters add up, and for the rest the newer answer wins.
+  // Keep in step with apply_changes in _system/desktop/app_host.py.
+  var COUNTERS = ["seen", "correct", "sureWrong", "attempts", "s", "f"];
+  function mergeEntry(k, was, mine, now) {
+    if (now === undefined || now === null || same(was, now) || same(mine, now)) return mine;
+    if (Array.isArray(mine) && Array.isArray(now)) {
+      return now.concat(mine.filter(function (x) { return !now.some(function (y) { return same(x, y); }); }));
+    }
+    if (!isObj(mine) || !isObj(now)) return mine;
+    if (k === "cards") return (now.last || 0) > (mine.last || 0) ? now : mine;
+    was = isObj(was) ? was : {};
+    var newer = (now.last || 0) > (mine.last || 0) ? now : mine, older = newer === mine ? now : mine, out = {};
+    Object.keys(older).concat(Object.keys(newer)).forEach(function (f) {
+      var m = mine[f], n = now[f];
+      if (f in out) return;
+      if (COUNTERS.indexOf(f) >= 0) out[f] = Math.max(0, (+n || 0) + (+m || 0) - (+was[f] || 0));
+      else if (f === "best") out[f] = Math.max(+m || 0, +n || 0);
+      else if (isObj(m) && isObj(n)) out[f] = mergeEntry("", was[f], m, n);
+      else out[f] = f in newer ? newer[f] : older[f];
+    });
+    return out;
+  }
+  function applyChanges(state, ch) {
+    var out = clean(state);
+    if (!ch) return out;
+    LISTS.forEach(function (k) {
+      if (!ch.add[k]) return;
+      var had = {};
+      out[k].forEach(function (x) { had[JSON.stringify(x)] = 1; });
+      out[k] = out[k].concat(ch.add[k].filter(function (x) { return !had[JSON.stringify(x)]; }));
+      if (k === "log") out[k].sort(function (a, b) { return (a.t || 0) - (b.t || 0); });
+      out[k] = out[k].slice(k === "log" ? -3000 : k === "testHistory" ? -30 : 0);
+    });
+    Object.keys(ch.set).forEach(function (k) {
+      var c = ch.set[k];
+      if (Array.isArray(c)) {
+        if (k === "newToday" && isObj(out[k]) && c[1] && out[k].day === c[1].day) {
+          var before = c[0] && c[0].day === c[1].day ? c[0].n || 0 : 0;
+          out[k] = { day: c[1].day, n: (out[k].n || 0) + (c[1].n || 0) - before };
+        } else out[k] = c[1];
+        return;
+      }
+      if (!isObj(out[k])) out[k] = {};
+      Object.keys(c).forEach(function (id) { out[k][id] = mergeEntry(k, c[id][0], c[id][1], out[k][id]); });
+    });
+    return out;
+  }
+
+  function desktopSaveBody(courseName) {
+    var state = DESKTOP.states && DESKTOP.states[courseName];
+    if (!state) return null;
+    var ch = diffState(parseJson(SAVED[courseName]) || blank(), state), ev = _events[courseName] || [];
+    if (!ch && !ev.length) return null;
+    if (OLD_HOST) return { course: courseName, state: state, events: ev };
+    return { course: courseName, changes: ch || { add: {}, set: {} }, events: ev, rev: (DESKTOP.revs || {})[courseName] || 0 };
+  }
+  var _busy = {};
+  function flushDesktopCourse(courseName, closing) {
     if (!DESKTOP || !courseName) return;
-    var state = (DESKTOP.states && DESKTOP.states[courseName]) || null;
-    if (!state) return;
+    if (_busy[courseName] && !closing) return;   // the answer to the save in progress starts the next one
+    var body = desktopSaveBody(courseName);
     delete _dirtyCourses[courseName];
-    var payload = JSON.stringify({ course: courseName, state: state });
-    if (useBeacon && navigator.sendBeacon) {
-      navigator.sendBeacon("/api/state?token=" + encodeURIComponent(DESKTOP.token), new Blob([payload], { type: "application/json" }));
+    if (!body) return;
+    if (closing && navigator.sendBeacon &&
+        navigator.sendBeacon("/api/state?token=" + encodeURIComponent(DESKTOP.token), new Blob([JSON.stringify(body)], { type: "application/json" }))) {
+      SAVED[courseName] = JSON.stringify(DESKTOP.states[courseName]); _events[courseName] = [];
       return;
     }
-    desktopPost("/api/state", { course: courseName, state: state }, !!useBeacon).catch(function () {});
+    var sent = JSON.stringify(DESKTOP.states[courseName]), nEvents = body.events.length;
+    _busy[courseName] = true;
+    desktopPost("/api/state", body, !!closing).then(function (res) {
+      _busy[courseName] = false;
+      if (!res || !res.ok) throw new Error((res && res.error) || "not saved");
+      _events[courseName] = (_events[courseName] || []).slice(nEvents);
+      var later = diffState(parseJson(sent), DESKTOP.states[courseName]);
+      DESKTOP.revs = DESKTOP.revs || {}; DESKTOP.revs[courseName] = res.rev;
+      SAVED[courseName] = res.state ? JSON.stringify(res.state) : sent;
+      if (res.state) {   // another window saved in between: carry on from both
+        DESKTOP.states[courseName] = applyChanges(res.state, later);
+        if (D.course === courseName) { S = DESKTOP.states[courseName]; updateHeaderPills(); }
+      }
+      if (later) queueDesktopSave(courseName, DESKTOP.states[courseName], null);
+    }).catch(function (e) {
+      _busy[courseName] = false;
+      if (!flushDesktopCourse.warned) { flushDesktopCourse.warned = true; toast("Could not save progress: " + e.message + ". Trying again."); }
+      clearTimeout(_saveTimers[courseName]);
+      _dirtyCourses[courseName] = true;
+      _saveTimers[courseName] = setTimeout(function () { flushDesktopCourse(courseName); }, 3000);
+    });
   }
   function queueDesktopSave(courseName, stateObj, newEvent) {
     if (!DESKTOP || !courseName) return;
     DESKTOP.states = DESKTOP.states || {};
     DESKTOP.states[courseName] = stateObj;
+    if (newEvent) (_events[courseName] = _events[courseName] || []).push(newEvent);
     _dirtyCourses[courseName] = true;
     clearTimeout(_saveTimers[courseName]);
-    _saveTimers[courseName] = setTimeout(function () {
-      delete _dirtyCourses[courseName];
-      desktopPost("/api/state", { course: courseName, state: stateObj, events: newEvent ? [newEvent] : null }).catch(function () {});
-    }, 180);
+    _saveTimers[courseName] = setTimeout(function () { flushDesktopCourse(courseName); }, 180);
   }
   function queueDesktopSettings(settingsObj, themeVal) {
     if (!DESKTOP) return;
-    if (settingsObj) DESKTOP.settings = settingsObj;
-    if (themeVal) DESKTOP.theme = themeVal;
+    if (settingsObj) { Object.assign(_settingsToSend, settingsObj); DESKTOP.settings = Object.assign({}, DESKTOP.settings, settingsObj); }
+    if (themeVal) { DESKTOP.theme = themeVal; _themeToSend = themeVal; }
     clearTimeout(_settingsTimer);
-    _settingsTimer = setTimeout(function () {
-      desktopPost("/api/settings", { settings: DESKTOP.settings, theme: DESKTOP.theme }).catch(function () {});
-    }, 180);
+    _settingsTimer = setTimeout(sendSettings, 180);
+  }
+  // Only the settings that changed are sent, so another window's settings stay as they are.
+  function sendSettings(closing) {
+    if (!Object.keys(_settingsToSend).length && !_themeToSend) return;
+    var body = { settings: OLD_HOST ? DESKTOP.settings : _settingsToSend, theme: _themeToSend };
+    _settingsToSend = {}; _themeToSend = null;
+    if (closing === true && navigator.sendBeacon) {
+      navigator.sendBeacon("/api/settings?token=" + encodeURIComponent(DESKTOP.token), new Blob([JSON.stringify(body)], { type: "application/json" }));
+    } else desktopPost("/api/settings", body).catch(function () {});
   }
   if (DESKTOP) {
     window.addEventListener("beforeunload", function () {
       Object.keys(_dirtyCourses).forEach(function (c) { flushDesktopCourse(c, true); });
-      if (DESKTOP.settings) {
-        var sp = JSON.stringify({ settings: DESKTOP.settings, theme: DESKTOP.theme });
-        if (navigator.sendBeacon) {
-          navigator.sendBeacon("/api/settings?token=" + encodeURIComponent(DESKTOP.token), new Blob([sp], { type: "application/json" }));
-        }
-      }
+      sendSettings(true);
     });
   }
 
@@ -110,7 +218,7 @@
     }
     try {
       var s = JSON.parse(localStorage.getItem(SETKEY));
-      if (s) {
+      if (isObj(s)) {
         for (var k in d) if (!(k in s)) s[k] = d[k];
         if (DESKTOP) queueDesktopSettings(s, null);
         return s;
@@ -126,38 +234,98 @@
       examTarget: { date: "", label: "" }
     };
   }
-  function loadState(course) {
-    var b = blank();
-    if (DESKTOP && DESKTOP.states && DESKTOP.states[course] && typeof DESKTOP.states[course] === "object") {
-      var ds = Object.assign({}, DESKTOP.states[course]);
-      for (var dk in b) if (!(dk in ds)) ds[dk] = b[dk];
-      return ds;
-    }
-    try {
-      var s = JSON.parse(localStorage.getItem("studyapp:v1:" + course));
-      if (s) {
-        if (s.settings && s.settings.apiKey && !SET.apiKey) {
-          SET.apiKey = s.settings.apiKey; SET.model = s.settings.model; SET.provider = s.settings.provider || "gemini";
-          saveSettings();
-        }
-        delete s.settings;
-        for (var k in b) if (!(k in s)) s[k] = b[k];
-        if (DESKTOP) queueDesktopSave(course, s, null); // auto-migrate legacy browser progress to SQLite
-        return s;
+  // Progress in the shape the app expects, whatever the file or the browser held. A damaged part starts empty.
+  function clean(s) {
+    var b = blank(), out = {};
+    s = isObj(s) ? s : {};
+    Object.keys(s).forEach(function (k) { out[k] = s[k]; });
+    Object.keys(b).forEach(function (k) {
+      if (Array.isArray(b[k])) out[k] = Array.isArray(s[k]) ? s[k].filter(isObj) : [];
+      else if (!isObj(s[k])) out[k] = b[k];
+      else if (k === "completedUnits" || k === "newToday" || k === "examTarget") out[k] = s[k];
+      else {
+        out[k] = {};
+        Object.keys(s[k]).forEach(function (id) { if (k === "aiAids" ? Array.isArray(s[k][id]) : isObj(s[k][id])) out[k][id] = s[k][id]; });
       }
-    } catch (e) {}
-    return b;
+    });
+    Object.keys(out.formulas).forEach(function (id) {
+      var f = out.formulas[id];
+      if (!isObj(f.aidStats) || !isObj(f.recall)) out.formulas[id] = { lastAid: f.lastAid || null, aidStats: isObj(f.aidStats) ? f.aidStats : {}, recall: isObj(f.recall) ? f.recall : { s: 0, f: 0 } };
+    });
+    return out;
   }
-  function use(i) { CI = i; D = COURSES[i]; KEY = "studyapp:v1:" + D.course; S = loadState(D.course); }
+  function storeKey(course) { return "studyapp:v1:" + course; }
+  function loadState(course) {
+    if (DESKTOP && DESKTOP.states && isObj(DESKTOP.states[course])) {
+      if (!(course in SAVED)) SAVED[course] = JSON.stringify(DESKTOP.states[course]);
+      DESKTOP.states[course] = clean(DESKTOP.states[course]);
+      return DESKTOP.states[course];
+    }
+    var raw = null, s = null;
+    try { raw = localStorage.getItem(storeKey(course)); } catch (e) {}
+    if (raw) {
+      s = parseJson(raw);
+      if (!isObj(s)) { try { localStorage.setItem(storeKey(course) + ":damaged", raw); } catch (e2) {} }
+    }
+    if (!DESKTOP) SAVED[course] = raw;
+    if (!isObj(s)) return blank();
+    if (s.settings && s.settings.apiKey && !SET.apiKey) {
+      SET.apiKey = s.settings.apiKey; SET.model = s.settings.model; SET.provider = s.settings.provider || "gemini";
+      saveSettings();
+    }
+    delete s.settings;
+    s = clean(s);
+    if (DESKTOP) queueDesktopSave(course, s, null); // auto-migrate legacy browser progress to SQLite
+    return s;
+  }
+  function use(i) { CI = i; D = COURSES[i]; KEY = storeKey(D.course); S = loadState(D.course); }
+  function inCourse(ci, fn) { var keep = CI; if (ci !== keep) use(ci); try { return fn(); } finally { if (ci !== keep) use(keep); } }
   function saveSettings() {
-    try { localStorage.setItem(SETKEY, JSON.stringify(SET)); } catch (e) {}
-    if (DESKTOP) queueDesktopSettings(SET, null);
+    var changed = {};
+    Object.keys(SET).forEach(function (k) { if (JSON.stringify(SET[k]) !== _setSaved[k]) changed[k] = SET[k]; });
+    if (!Object.keys(changed).length) return;
+    try {
+      var now = parseJson(localStorage.getItem(SETKEY));
+      if (isObj(now) && !DESKTOP) Object.keys(now).forEach(function (k) { if (!(k in changed)) SET[k] = now[k]; });
+      localStorage.setItem(SETKEY, JSON.stringify(SET));
+    } catch (e) {}
+    noteSettings();
+    if (DESKTOP) queueDesktopSettings(changed, null);
   }
+  function noteSettings() { _setSaved = {}; Object.keys(SET).forEach(function (k) { _setSaved[k] = JSON.stringify(SET[k]); }); }
   var _lastEvent = null;
   function save() {
-    try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { if (!DESKTOP) toast("Could not save progress"); }
-    if (DESKTOP) { queueDesktopSave(D.course, S, _lastEvent); _lastEvent = null; }
-    saveSettings();
+    if (DESKTOP) { queueDesktopSave(D.course, S, _lastEvent); _lastEvent = null; return; }
+    try {
+      var raw = localStorage.getItem(KEY), known = SAVED[D.course];
+      if (raw && raw !== known) S = applyChanges(parseJson(raw), diffState(clean(parseJson(known)), S)); // another window saved in between
+      SAVED[D.course] = JSON.stringify(S);
+      localStorage.setItem(KEY, SAVED[D.course]);
+    } catch (e) { toast("Could not save progress: this browser's storage is full or blocked. Export it in Settings."); }
+  }
+  // Replaces a course's progress on purpose (import, reset, undo). The previous progress is kept for "Restore".
+  function replaceState(course, state) {
+    var s = clean(state);
+    delete s.settings; delete s.course; delete s.exported;
+    if (DESKTOP) {
+      clearTimeout(_saveTimers[course]); delete _dirtyCourses[course]; _events[course] = [];
+      DESKTOP.states[course] = s; SAVED[course] = JSON.stringify(s);
+      if (!OLD_HOST) (DESKTOP.backups = DESKTOP.backups || {})[course] = today();
+      return desktopPost("/api/state", { course: course, state: s, replace: true }).then(function (res) {
+        if (!res.ok) throw new Error(res.error || "not saved");
+        DESKTOP.revs = DESKTOP.revs || {}; DESKTOP.revs[course] = res.rev;
+      }).catch(function (e) { toast("Could not save: " + e.message); });
+    }
+    var old = localStorage.getItem(storeKey(course));
+    if (old) localStorage.setItem(storeKey(course) + ":before", JSON.stringify({ saved: today(), state: parseJson(old) }));
+    SAVED[course] = JSON.stringify(s);
+    localStorage.setItem(storeKey(course), SAVED[course]);
+    return Promise.resolve();
+  }
+  function hasBackup(course) {
+    if (DESKTOP) return (DESKTOP.backups || {})[course] || "";
+    var b = parseJson(localStorage.getItem(storeKey(course) + ":before"));
+    return b && isObj(b.state) ? b.saved : "";
   }
   function logEvent(kind, id, ok, extra) {
     var ev = { t: Date.now(), kind: kind, id: id, ok: ok };
@@ -174,6 +342,7 @@
     var div = document.createElement("div");
     div.innerHTML = MD.toHtml(s || "");
     MD.convertCallouts(div);
+    div.querySelectorAll("table").forEach(boxTable);
     div.querySelectorAll("script,iframe,object,embed,style").forEach(function (n) { n.remove(); });
     div.querySelectorAll("*").forEach(function (n) {
       Array.prototype.slice.call(n.attributes).forEach(function (a) { if (/^on/i.test(a.name)) n.removeAttribute(a.name); });
@@ -190,7 +359,7 @@
       var titleEl = el.querySelector(".callout-title");
       var bodyEl = el.querySelector(".callout-body");
       var sum = document.createElement("summary");
-      sum.textContent = titleEl ? titleEl.textContent : "Show answer";
+      sum.innerHTML = titleEl ? titleEl.innerHTML : "Show answer";
       var body = document.createElement("div");
       body.className = "callout-body";
       if (bodyEl) { while (bodyEl.firstChild) body.appendChild(bodyEl.firstChild); }
@@ -246,7 +415,26 @@
   }
   function items(kind) { return D.items.filter(function (q) { return q.kind === kind; }); }
   function formula(id) { return D.formulas.filter(function (f) { return f.id === id; })[0]; }
-  function h(html) { $view.innerHTML = html; window.scrollTo(0, 0); }
+  var PAGE = 0;   // goes up with every page drawn, so a late AI reply can tell that the student has moved on
+  function h(html) { PAGE++; $view.innerHTML = html; $view.querySelectorAll("table").forEach(boxTable); window.scrollTo(0, 0); }
+  function boxTable(t) {   // wide tables scroll inside their own box, not the whole page
+    if (t.closest(".table-wrap, .ui")) return;
+    var box = document.createElement("div");
+    box.className = "table-wrap"; t.replaceWith(box); box.appendChild(t);
+  }
+  // Redraws the page and keeps what the student is looking at where it was on the screen.
+  function redrawInPlace(selector, draw) {
+    var el = $view.querySelector(selector), top = el ? el.getBoundingClientRect().top : null, y = window.scrollY;
+    var open = Array.prototype.map.call($view.querySelectorAll(".chapter-reader details"), function (d) { return d.open; });
+    draw();
+    $view.querySelectorAll(".chapter-reader details").forEach(function (d, i) { if (open[i]) d.open = true; });
+    function restore() {
+      el = $view.querySelector(selector);
+      window.scrollTo({ left: 0, top: el && top !== null ? window.scrollY + el.getBoundingClientRect().top - top : y, behavior: "instant" });
+    }
+    restore();
+    requestAnimationFrame(restore);   // some parts get their final height only after the page is drawn
+  }
   function on(sel, ev, fn) { $view.querySelectorAll(sel).forEach(function (el) { el.addEventListener(ev, fn); }); }
   function getExamDate() { return (S && S.examTarget && S.examTarget.date) || (D && D.examDate) || ""; }
   function getExamLabel() { return (S && S.examTarget && S.examTarget.label) || (D ? D.course + " Exam" : "Exam"); }
@@ -329,12 +517,12 @@
       return parts.filter(function (x) { return !x.thought; }).map(function (x) { return x.text || ""; }).join("").trim();
     });
   }
-  function socraticSystem(courseObj, fObj, qObj, activeInputs) {
+  function socraticSystem(courseObj, fObj, qObj, activeInputs, promptText) {
     return "You are a Socratic tutor for the university course '" + courseObj.course + "'. Reply in " + langName(courseObj) +
       " in at most 55 words. NEVER give the final numeric answer or perform the full arithmetic. " +
       "Give ONE concise guiding hint or question for only the student's very next step. Use $...$ for math.\n" +
       "Hidden reference (never reveal directly):\nFormula " + (fObj ? fObj.id + " (" + fObj.name + "): $" + fObj.latex + "$" : "(none)") + "\n" +
-      "Prompt: " + qObj.student_prompt + "\nActive numbers: " + JSON.stringify(activeInputs || {}) +
+      "Prompt: " + promptText + "\nActive numbers: " + JSON.stringify(activeInputs || {}) +
       (qObj.expected_answer ? "\nReference method: " + qObj.expected_answer : "");
   }
 
@@ -353,33 +541,106 @@
     /* eslint-disable-next-line no-new-func */
     return Function.apply(null, names.concat(["sum", '"use strict"; return (' + js + ");"])).apply(null, names.map(function (n) { return values[n]; }).concat([sum]));
   }
-  function varyNumeric(num) {
+  // The numbers a drill's text states, each with every value it can mean ("5%" is 5 or 0.05, "8,300" is 8300 or 8.3).
+  function numbersIn(text) {
+    var out = [], m, re = /(^|[^\w.,\-])(\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)*)(\s?\\?%)?(?![\w]*[-_]\d)/g;
+    var hidden = text.replace(/`F-[^`]*`|\bF-[A-Z]+\d*-\d+|\(e\.g\.[^)]*\)|\b\d+(?:[- ])(?:decimals?|decimal places|day year|day)\b|\bout of 10\b/g, function (x) { return x.replace(/\d/g, "x"); });
+    while ((m = re.exec(hidden))) {
+      out.push({ at: m.index + m[1].length, raw: m[2], pct: !!m[3], values: readNumber(m[2]).concat(m[3] ? readNumber(m[2]).map(function (v) { return v / 100; }) : []) });
+    }
+    return out;
+  }
+  function near(a, b) { return Math.abs(a - b) <= Math.max(1e-9, Math.abs(b) * 1e-9); }
+  function likeToken(tok, base, v) {   // writes v the way the text wrote the original number
+    if (tok.pct && !readNumber(tok.raw).some(function (x) { return near(x, base); })) v = v * 100;
+    var s = String(Math.round(v * 1e6) / 1e6), sep = (tok.raw.match(/^\d{1,3}([ \u00a0\u202f,.])\d{3}(?!\d)/) || [])[1];
+    var grouped = sep && Math.abs(base) >= 1000, p = s.split(".");
+    if (grouped) p[0] = p[0].replace(/\B(?=(\d{3})+(?!\d))/g, sep);
+    var dec = grouped ? (sep === "." ? "," : ".") : (/,\d/.test(tok.raw) ? "," : ".");
+    return p.join(dec);
+  }
+  // Where each varied number stands in the drill's text. null: the text states numbers that would no longer be true.
+  function varyPlan(q) {
+    if (q._plan !== undefined) return q._plan;
+    var num = q.numeric, toks = numbersIn(q.student_prompt || ""), swaps = [], used = {}, missing = 0;
+    var keys = Object.keys(num.inputs || {}), varied = Object.keys(num.vary);
+    function hits(k) { return toks.filter(function (t) { return typeof num.inputs[k] === "number" && t.values.some(function (v) { return near(v, num.inputs[k]); }); }); }
+    var ok = varied.every(function (k) {
+      var h = hits(k);
+      if (!h.length) { missing++; return true; }
+      if (keys.some(function (o) { return o !== k && hits(o).some(function (t) { return h.indexOf(t) >= 0; }); })) return false;
+      h.forEach(function (t) { swaps.push({ k: k, t: t }); });
+      return true;
+    });
+    keys.forEach(function (k) { hits(k).forEach(function (t) { used[t.at] = 1; }); });
+    var other = toks.filter(function (t) { return !used[t.at]; });
+    if (missing && other.length && !num.free_text) ok = false;
+    return (q._plan = ok ? swaps.sort(function (a, b) { return b.t.at - a.t.at; }) : null);
+  }
+  function varyDrill(q) {
+    var num = q.numeric;
     if (!num || !num.expr || !num.vary) return null;
+    var plan = varyPlan(q), values = {}, varied = Object.keys(num.vary);
+    Object.keys(num.inputs || {}).forEach(function (k) { values[k] = num.inputs[k]; });
+    if (!plan) return { values: values, varied: [], answer: num.answer, fixed: true };
     try {
-      var values = {};
-      Object.keys(num.inputs || {}).forEach(function (k) { values[k] = num.inputs[k]; });
-      var varied = Object.keys(num.vary);
       varied.forEach(function (k) {
         var r = num.vary[k], step = r[2] || (Number.isInteger(r[0]) && Number.isInteger(r[1]) ? 1 : 0.01);
         var n = Math.floor((r[1] - r[0]) / step + 1e-9);
         values[k] = Math.round((r[0] + step * Math.floor(Math.random() * (n + 1))) * 1e6) / 1e6;
       });
-      var answer = evalExpr(num.expr, values);
+      var answer = evalExpr(num.expr, values), text = q.student_prompt;
       if (!isFinite(answer)) return null;
-      return { values: values, varied: varied, answer: answer };
+      plan.forEach(function (s) { text = text.slice(0, s.t.at) + likeToken(s.t, num.inputs[s.k], values[s.k]) + text.slice(s.t.at + s.t.raw.length); });
+      return { values: values, varied: varied, answer: answer, prompt: text };
     } catch (e) { return null; }
   }
-  function parseNumInput(str) {
-    var raw = String(str || "").trim().replace(",", ".");
-    if (!raw) return null;
-    if (/^-?\d+(?:\.\d+)?\s*\/\s*-?\d+(?:\.\d+)?$/.test(raw)) {
-      var p = raw.split("/");
-      var den = parseFloat(p[1]);
-      return den ? parseFloat(p[0]) / den : NaN;
-    }
-    var v = parseFloat(raw);
-    return isNaN(v) ? NaN : v;
+  function drillText(q, fresh) { return (fresh && fresh.prompt) || q.student_prompt; }
+  function canVary(q) { return !!(q.numeric && q.numeric.expr && q.numeric.vary && varyPlan(q)); }
+  function drillInputs(fresh) {
+    if (!fresh) return "";
+    return '<p class="muted drill-inputs">' + (fresh.fixed ? "Numbers: " : "Numbers this time: ") + Object.keys(fresh.values).map(function (k) {
+      var t = esc(k) + " = " + esc(String(fresh.values[k]));
+      return fresh.varied.indexOf(k) >= 0 ? "<strong>" + t + "</strong>" : t;
+    }).join(" · ") + "</p>";
   }
+  // Every value a typed number can mean. "550,000" is 550000, or 550 with a decimal comma; both are accepted.
+  function readNumber(str) {
+    var s = String(str || "").replace(/[\s\u00a0\u202f\u2009'’]/g, "").replace(/[\u2212\u2013\u2014]/g, "-").replace(/^\+/, "");
+    if (/^-?\d*\.?\d+e[+-]?\d+$/i.test(s)) return [parseFloat(s)];
+    if (!/^-?(\d[\d.,]*|[.,]\d+)$/.test(s)) return [];
+    var last = Math.max(s.lastIndexOf("."), s.lastIndexOf(","));
+    if (last < 0) return [parseFloat(s)];
+    var mark = s[last], other = mark === "." ? "," : ".", nMark = s.split(mark).length - 1, body = s.replace("-", "");
+    var whole = parseFloat(s.replace(/[.,]/g, "")), dec = parseFloat(s.slice(0, last).replace(/[.,]/g, "") + "." + s.slice(last + 1));
+    var groups = /^\d{1,3}([.,]\d{3})+$/.test(body) && body[0] !== "0";
+    if (s.indexOf(other) >= 0) {
+      if (nMark > 1 || !/^\d{1,3}([.,]\d{3})+$/.test(body.slice(0, body.lastIndexOf(mark)))) return [];
+      return [dec];
+    }
+    if (nMark > 1) return groups ? [whole] : [];
+    if (s[0] === mark || s.slice(0, 2) === "-" + mark) dec = parseFloat(s.replace(mark, "0."));
+    if (last === s.length - 1) return [parseFloat(s)];
+    return groups ? (mark === "," ? [whole, dec] : [dec, whole]) : [dec];
+  }
+  // null: nothing typed. []: not a number. Otherwise every reading of the answer.
+  function parseAnswer(str) {
+    var raw = String(str == null ? "" : str).trim();
+    if (!raw) return null;
+    var pct = /%\s*$/.test(raw);
+    raw = raw.replace(/^[≈~=\s]*(?:(?:lei|ron|eur|usd|gbp|[€$£])\s*)?/i, "").replace(/\s*(?:%|[a-zA-ZăâîșțĂÂÎȘȚ€$£][a-zA-ZăâîșțĂÂÎȘȚ.\/ ]*)$/, "");
+    var f = raw.split("/"), vals = readNumber(f[0]);
+    if (f.length === 2) {
+      var den = readNumber(f[1]);
+      vals = den.length && vals.length && den[0] ? [vals[0] / den[0]] : [];
+    } else if (f.length > 2) vals = [];
+    return pct ? vals.concat(vals.map(function (v) { return v / 100; })) : vals;
+  }
+  function isRight(vals, want, tolerance) {
+    var tol = Math.max(tolerance != null ? tolerance : 0.01, Math.abs(want) * 1e-6);
+    return !!vals && vals.some(function (v) { return Math.abs(v - want) <= tol + 1e-12; });
+  }
+  function showNumber(v) { return (Math.round(v * 10000) / 10000).toLocaleString("en-US", { maximumFractionDigits: 4 }); }
 
   // ---------- FSRS-6 spaced repetition (21 weights, Anki 25.07+) ----------
   function allCards() {
@@ -396,11 +657,14 @@
     });
     return cards;
   }
+  function startOfDay(ms, plusDays) { var d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + (plusDays || 0)).getTime(); }
+  // A card due in one or more days is due from the start of that day, whatever the hour it was reviewed.
+  function isDue(st, now) { return (st.interval >= 1 ? startOfDay(st.due) : st.due) <= now; }
   function dueCards(unitFilter) {
     var now = Date.now(), cards = allCards();
     if (unitFilter) cards = cards.filter(function (c) { return c.unit === unitFilter; });
     if (S.newToday.day !== today()) S.newToday = { day: today(), n: 0 };
-    var due = cards.filter(function (c) { var st = S.cards[c.id]; return st && st.due <= now; });
+    var due = cards.filter(function (c) { var st = S.cards[c.id]; return st && isDue(st, now); });
     var fresh = cards.filter(function (c) { return !S.cards[c.id]; });
     var room = Math.max(0, newPerDay() - S.newToday.n);
     return due.concat(fresh.slice(0, room));
@@ -423,7 +687,7 @@
     }
     if (!st || st.s == null) { n.s = FW[g - 1]; n.d = fInitD(g); }
     else {
-      var t = Math.max(0, (now - (st.last || now)) / DAY);
+      var t = Math.max(0, Math.round((startOfDay(now) - startOfDay(st.last || now)) / DAY));
       var sameDay = !!(st.last && dayKey(st.last) === dayKey(now));
       if (sameDay) {
         var inc = Math.exp(FW[17] * (g - 3 + FW[18])) * Math.pow(Math.max(st.s, 0.01), -FW[19]);
@@ -448,7 +712,7 @@
       var maxInt = Math.max(1, dl - 1);
       if (n.interval > maxInt) n.interval = maxInt;
     }
-    n.due = g === 1 ? now + 10 * 60000 : now + n.interval * DAY;
+    n.due = g === 1 ? now + 10 * 60000 : startOfDay(now, n.interval);
     return n;
   }
   function previewLabel(card, grade) {
@@ -689,13 +953,13 @@
   function renderDrillFeedback(q, okk, want, usedFresh) {
     var parts = [];
     if (q.expected_answer) {
-      if (usedFresh) parts.push('<div class="field-hint">Method (with reference numbers):</div>');
+      if (usedFresh && !usedFresh.fixed) parts.push('<div class="field-hint">Method (with reference numbers):</div>');
       parts.push(md(q.expected_answer));
     } else if (q.numeric && q.numeric.expr) {
       parts.push("Formula: <code>" + esc(q.numeric.expr) + "</code>");
     }
     return '<div class="feedback-walkthrough ' + (okk ? "is-correct" : "is-wrong") + '">' +
-      '<div><strong>' + (okk ? "✓ Correct" : "✕ Incorrect — Expected " + (Math.round(want * 10000) / 10000)) + "</strong></div>" +
+      '<div><strong>' + (okk ? "✓ Correct" : "✕ Incorrect. Expected " + showNumber(want)) + "</strong></div>" +
       parts.join("") +
       (q.source ? '<div class="field-hint">Source: ' + esc(q.source) + "</div>" : "") + "</div>";
   }
@@ -726,7 +990,7 @@
       if (btn) btn.disabled = true;
       turns.push({ role: "user", text: userText });
       draw(true);
-      ai(socraticSystem(ctx.course, ctx.formula, ctx.q, ctx.inputs), turns)
+      ai(socraticSystem(ctx.course, ctx.formula, ctx.q, ctx.inputs, ctx.text || ctx.q.student_prompt), turns)
         .then(function (reply) { turns.push({ role: "model", text: reply }); if (btn) btn.disabled = false; draw(false); })
         .catch(function (err) { turns.pop(); if (btn) btn.disabled = false; draw(false, userText); toast("AI error: " + err.message); });
     }
@@ -793,7 +1057,7 @@
       '<p class="page-subtitle">' + D.units.length + " chapters · " + D.formulas.length + " formulas · " + unitPracticeItems().length + " practice items · " + items("feynman").length + " Feynman topics" +
       (DESKTOP ? ' · <span class="desktop-badge">SQLite Desktop</span>' : "") + '</p></div>' +
       '<div class="header-actions-wrap">' + desktopBtns + '<button id="dash-track" class="btn">Open Study Track</button><button id="dash-test" class="btn btn-primary">Launch Timed Test</button></div></div>' +
-      '<div id="dash-upload-banner"></div>' +
+      '<div id="dash-upload-banner"></div>' + unfinishedHtml() +
 
       '<section class="kpi-strip">' +
         kpiCard("Readiness Score", m.readiness.toFixed(1) + ' <span style="font-size:0.85rem;font-weight:600;color:var(--text-muted)">/ 100</span>', "30% Chapters · 45% Mastery · 25% Tests") +
@@ -836,8 +1100,9 @@
         '<div class="card"><h2 class="card-title" style="margin-top:0">Recent Timed Test Trend</h2>' + buildTrendSvgHtml(m.recentTests) + "</div>" +
       "</div></div>");
 
+    wireUnfinished();
     on("#dash-track", "click", function () { location.hash = "#track"; });
-    on("#dash-test", "click", function () { ARENA.phase = "lobby"; location.hash = "#test"; });
+    on("#dash-test", "click", function () { if (ARENA.phase !== "running") ARENA.phase = "lobby"; location.hash = "#test"; });
     on("#dash-open-pdf", "click", function () {
       desktopPost("/api/open-pdf", { course: D.course }).then(function (res) {
         if (!res.ok) toast(res.error || "PDF not found");
@@ -927,17 +1192,12 @@
           }).join("") + '</div><div class="row"><button class="btn-primary tr-sub-mcq" data-qid="' + esc(q.id) + '">Submit Answer</button>' +
           '<label class="sure"><input type="checkbox" class="tr-sure" data-qid="' + esc(q.id) + '"> I\'m sure</label></div>';
       } else {
-        if (!(q.id in TRACK_STATE.draws)) TRACK_STATE.draws[q.id] = varyNumeric(q.numeric);
+        if (!(q.id in TRACK_STATE.draws)) TRACK_STATE.draws[q.id] = varyDrill(q);
         var fresh = TRACK_STATE.draws[q.id];
-        var canVary = !!(q.numeric && q.numeric.expr && q.numeric.vary);
-        var inputsHtml = fresh ? '<p class="muted drill-inputs">Numbers this time: ' + Object.keys(fresh.values).map(function (k) {
-          var isV = fresh.varied && fresh.varied.indexOf(k) >= 0;
-          return isV ? "<strong>" + esc(k) + " = " + esc(String(fresh.values[k])) + "</strong>" : esc(k) + " = " + esc(String(fresh.values[k]));
-        }).join(" · ") + "</p>" : "";
-        body = '<div class="exercise-prompt">' + md(q.student_prompt) + "</div>" + inputsHtml +
+        body = '<div class="exercise-prompt">' + md(drillText(q, fresh)) + "</div>" + drillInputs(fresh) +
           '<div class="row"><input type="text" inputmode="decimal" class="tr-num" data-qid="' + esc(q.id) + '" placeholder="your answer" value="' + esc(TRACK_STATE.drafts[q.id] || "") + '">' +
           '<button class="btn-primary tr-sub-drill" data-qid="' + esc(q.id) + '">Check Answer</button>' +
-          (canVary ? '<button class="tr-new-num" data-qid="' + esc(q.id) + '">New numbers</button>' : "") +
+          (canVary(q) ? '<button class="tr-new-num" data-qid="' + esc(q.id) + '">New numbers</button>' : "") +
           (hasAI() ? '<button class="tr-soc" data-qid="' + esc(q.id) + '">Socratic hint (AI)</button>' : "") +
           '</div><div class="soc-box" id="tr-soc-' + esc(q.id) + '"></div>';
       }
@@ -951,7 +1211,9 @@
 
     h('<div class="page-header"><div><h1 class="page-title">Study Track</h1>' +
       '<p class="page-subtitle">Read each chapter side-by-side with its full practice &amp; drill bank.</p></div></div>' +
-      '<div class="curriculum-layout"><aside><div class="unit-sidebar">' + sidebar + "</div></aside>" +
+      '<div class="curriculum-layout"><aside><div class="field unit-picker"><label for="tr-unit">Chapter</label><select id="tr-unit">' + m.units.map(function (u) {
+        return '<option value="' + esc(u.id) + '"' + (u.id === unit.id ? " selected" : "") + ">" + esc((u.completed ? "✓ " : "") + u.id + " · " + u.title) + "</option>";
+      }).join("") + '</select></div><div class="unit-sidebar">' + sidebar + "</div></aside>" +
       '<div style="display:grid;gap:0.95rem;min-inline-size:0">' +
         '<div class="card" style="display:grid;gap:0.6rem"><div class="row" style="justify-content:space-between;align-items:flex-start">' +
           '<div><div class="field-hint">' + esc(unit.id + " · " + unit.kind) + (unit.source_files && unit.source_files.length ? " · " + esc(unit.source_files.join(", ")) : "") + "</div>" +
@@ -975,18 +1237,21 @@
           exCards + "</section></div></div>");
 
     on(".unit-nav-btn", "click", function (e) { TRACK_STATE.unitId = e.currentTarget.getAttribute("data-uid"); views.track(); });
+    on("#tr-unit", "change", function (e) { TRACK_STATE.unitId = e.target.value; views.track(); });
+    on(".tr-num", "input", function (e) { TRACK_STATE.drafts[e.target.getAttribute("data-qid")] = e.target.value; });
+    on('.mcq-options input[type="radio"]', "change", function (e) { TRACK_STATE.drafts[e.target.name.slice(3)] = +e.target.value; });
     on("#tr-complete", "click", function () {
       S.completedUnits = S.completedUnits || {};
       S.completedUnits[unit.id] = !S.completedUnits[unit.id];
       save(); updateHeaderPills(); toast(S.completedUnits[unit.id] ? "Chapter marked complete" : "Chapter marked incomplete");
-      views.track();
+      redrawInPlace("#tr-complete", views.track);
     });
     on("#tr-drill", "click", function () { launchQuickUnitDrill(unit.id); });
-    on("#tr-toggle-notes", "click", function () { TRACK_STATE.showNotes = !TRACK_STATE.showNotes; views.track(); });
-    on("#tr-f-type", "change", function (e) { TRACK_STATE.type = e.target.value; views.track(); });
-    on("#tr-f-diff", "change", function (e) { TRACK_STATE.diff = e.target.value; views.track(); });
-    on("#tr-f-status", "change", function (e) { TRACK_STATE.status = e.target.value; views.track(); });
-    on("#tr-f-reset", "click", function () { TRACK_STATE.type = "all"; TRACK_STATE.diff = "all"; TRACK_STATE.status = "all"; views.track(); });
+    on("#tr-toggle-notes", "click", function () { TRACK_STATE.showNotes = !TRACK_STATE.showNotes; redrawInPlace("#tr-toggle-notes", views.track); });
+    on("#tr-f-type", "change", function (e) { TRACK_STATE.type = e.target.value; redrawInPlace(".filter-bar", views.track); });
+    on("#tr-f-diff", "change", function (e) { TRACK_STATE.diff = e.target.value; redrawInPlace(".filter-bar", views.track); });
+    on("#tr-f-status", "change", function (e) { TRACK_STATE.status = e.target.value; redrawInPlace(".filter-bar", views.track); });
+    on("#tr-f-reset", "click", function () { TRACK_STATE.type = "all"; TRACK_STATE.diff = "all"; TRACK_STATE.status = "all"; redrawInPlace(".filter-bar", views.track); });
 
     on(".tr-sub-mcq", "click", function (e) {
       var qid = e.currentTarget.getAttribute("data-qid");
@@ -997,6 +1262,12 @@
       var sureEl = $view.querySelector('.tr-sure[data-qid="' + qid + '"]');
       var sure = !!(sureEl && sureEl.checked);
       TRACK_STATE.drafts[qid] = ans;
+      var last = S.mastered[qid];
+      if (TRACK_STATE.results[qid] || (last && !last.ok && last.last && dayKey(last.last) === today())) {
+        TRACK_STATE.results[qid] = renderMcqFeedback(q, ans, right, false);
+        document.getElementById("tr-fb-" + qid).innerHTML = TRACK_STATE.results[qid];
+        return toast("You have already seen this solution, so this try is not counted. Come back to it tomorrow.");
+      }
       var st = S.mcq[qid] || { seen: 0, correct: 0 };
       st.seen++; if (right) st.correct++; st.last = Date.now(); st.lastOk = right; st.lastAnswer = ans; st.lastSure = sure;
       if (sure && !right) st.sureWrong = (st.sureWrong || 0) + 1;
@@ -1019,36 +1290,40 @@
       if (socBtn && socBox) {
         attachSocratic(socBox, socBtn, function () {
           var fresh = TRACK_STATE.draws[q.id];
-          return { course: D, formula: formula(q.formula_id), q: q, inputs: fresh ? fresh.values : (q.numeric && q.numeric.inputs) || {}, attempt: inp ? inp.value.trim() : "" };
+          return { course: D, formula: formula(q.formula_id), q: q, text: drillText(q, fresh), inputs: fresh ? fresh.values : (q.numeric && q.numeric.inputs) || {}, attempt: inp ? inp.value.trim() : "" };
         });
       }
       function check() {
-        var val = parseNumInput(inp ? inp.value : "");
+        var val = parseAnswer(inp ? inp.value : "");
         if (val === null) return toast("Enter a number first");
-        if (isNaN(val)) return toast("Enter a valid number");
+        if (!val.length) return toast("Enter a valid number, for example 1250.5 or 1,250.5");
         TRACK_STATE.drafts[q.id] = inp.value.trim();
         var fresh = TRACK_STATE.draws[q.id];
         var want = fresh ? fresh.answer : q.numeric.answer;
-        var tol = q.numeric.tolerance != null ? q.numeric.tolerance : 0.01;
-        var okk = Math.abs(val - want) <= Math.max(tol, Math.abs(want) * 1e-6);
-        S.mastered[q.id] = { ok: okk, attempts: ((S.mastered[q.id] || {}).attempts || 0) + 1, last: Date.now() };
-        if (q.formula_id) creditAid(q.formula_id, okk);
-        logEvent("drill", q.id, okk);
-        save(); updateHeaderPills();
-        TRACK_STATE.results[q.id] = renderDrillFeedback(q, okk, want, !!fresh);
+        var okk = isRight(val, want, q.numeric.tolerance);
+        var seen = !!TRACK_STATE.results[q.id];
+        if (!seen) countDrill(q, okk);
+        TRACK_STATE.results[q.id] = renderDrillFeedback(q, okk, want, fresh);
         document.getElementById("tr-fb-" + q.id).innerHTML = TRACK_STATE.results[q.id];
-        toast(okk ? "Correct! Mastery updated." : "Expected " + (Math.round(want * 10000) / 10000));
+        toast(seen ? "You have already seen this answer, so this try is not counted." + (canVary(q) ? " Press New numbers." : "") : okk ? "Correct! Mastery updated." : "Expected " + showNumber(want));
       }
       if (subBtn) subBtn.addEventListener("click", check);
       if (inp) inp.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); check(); } });
       if (newBtn) newBtn.addEventListener("click", function () {
-        TRACK_STATE.draws[q.id] = varyNumeric(q.numeric);
+        TRACK_STATE.draws[q.id] = varyDrill(q);
         TRACK_STATE.drafts[q.id] = "";
         delete TRACK_STATE.results[q.id];
-        views.track();
+        redrawInPlace('.exercise-card[data-qid="' + q.id + '"]', views.track);
       });
     });
   };
+
+  function countDrill(q, ok) {
+    S.mastered[q.id] = { ok: ok, attempts: ((S.mastered[q.id] || {}).attempts || 0) + 1, last: Date.now() };
+    if (q.formula_id) creditAid(q.formula_id, ok);
+    logEvent("drill", q.id, ok);
+    save(); updateHeaderPills();
+  }
 
   // 3. Timed Test Arena (#test)
   function syncArenaUnits() {
@@ -1085,16 +1360,73 @@
       return {
         q: q, ci: CI,
         order: q.kind === "mcq" ? shuffle([0, 1, 2, 3]) : null,
-        fresh: q.kind === "formula_drill" ? varyNumeric(q.numeric) : null
+        fresh: q.kind === "formula_drill" ? varyDrill(q) : null
       };
     });
     use(keep);
     return chosen;
   }
+  // ---------- unfinished tests: saved after every answer, so a reload or a closed window loses nothing ----------
+  function answered(s) { return s.questions.filter(function (_, i) { var a = s.answers[i]; return a !== undefined && a !== null && String(a).trim() !== ""; }).length; }
+  function setSaved(key, value) { SET[key] = value; saveSettings(); }
+  function keepTest() {
+    var s = ARENA.session;
+    if (!s || s.isRelearn) return;
+    var copy = Object.assign({}, s, { at: ARENA.currentIndex });
+    copy.questions = s.questions.map(function (e) { return { id: e.q.id, course: COURSES[e.ci].course, order: e.order, fresh: e.fresh }; });
+    setSaved("test:" + s.scope, copy);
+  }
+  function dropTest(scope) { if (SET["test:" + scope]) setSaved("test:" + scope, null); }
+  function savedTest(scope) {
+    var t = SET["test:" + scope];
+    if (!isObj(t) || !Array.isArray(t.questions)) return null;
+    var qs = t.questions.map(function (e) {
+      var ci = COURSES.findIndex(function (c) { return c.course === e.course; });
+      var q = ci >= 0 && COURSES[ci].items.filter(function (x) { return x.id === e.id; })[0];
+      return q ? { q: q, ci: ci, order: e.order, fresh: e.fresh } : null;
+    });
+    if (!qs.length || qs.some(function (e) { return !e; })) return null;   // the course was rebuilt without these questions
+    return Object.assign({}, t, { questions: qs, answers: t.answers || {}, sure: t.sure || {}, revealed: t.revealed || {} });
+  }
+  function scopeNow() { return ALL ? "ALL" : D.course; }
+  function unfinishedHtml() {
+    var t = savedTest(scopeNow()), w = !ALL && D.exam && SET["written:" + D.course], out = "";
+    if (t) {
+      var left = t.endMs ? (t.endMs - Date.now()) / 1000 : null;
+      out += '<div class="card" id="unfinished-test"><h3>Unfinished test · ' + esc(t.title) + '</h3><p class="field-hint">' + answered(t) + " of " + t.questions.length + " answered · " +
+        (left === null ? "no time limit" : left > 0 ? formatClock(left) + " left, the clock is still running" : "the time is up") + '</p><div class="row"><button class="btn-primary" id="test-resume">' +
+        (left !== null && left <= 0 ? "See my result" : "Continue the test") + '</button><button id="test-drop">Discard it</button></div></div>';
+    }
+    if (isObj(w)) {
+      var wl = (w.end - Date.now()) / 1000;
+      out += '<div class="card" id="unfinished-exam"><h3>Unfinished written mock exam</h3><p class="field-hint">' + (w.phase === "mark" ? "Your points are not saved yet" : wl > 0 ? formatClock(wl) + " left, the clock is still running" : "the time is up") +
+        '</p><div class="row"><button class="btn-primary" id="exam-resume">' + (w.phase === "mark" ? "Mark my exam" : "Continue the exam") + '</button><button id="exam-drop">Discard it</button></div></div>';
+    }
+    return out;
+  }
+  function wireUnfinished() {
+    on("#test-resume", "click", function () {
+      var t = savedTest(scopeNow());
+      if (!t) return route();
+      ARENA.session = t; ARENA.currentIndex = t.at || 0; ARENA.phase = "running";
+      if (t.endMs && t.endMs <= Date.now()) return finalizeArena(true);
+      if (t.endMs) startArenaTimer();
+      if (location.hash === "#test") views.test(); else location.hash = "#test";
+    });
+    on("#test-drop", "click", function () { if (confirm("Discard this test and its answers?")) { dropTest(scopeNow()); route(); } });
+    on("#exam-resume", "click", function () { location.hash = "#exam"; });
+    on("#exam-drop", "click", function () { if (confirm("Discard this written exam?")) { setSaved("written:" + D.course, null); route(); } });
+  }
+  function leaveTest() { stopArenaTimer(); ARENA.phase = "lobby"; ARENA.session = null; }   // it stays saved
+
   function startArenaSession(questions, opts) {
     if (!questions.length) { toast("No questions match that selection"); return; }
+    var scope = scopeNow(), old = ARENA.phase === "running" && ARENA.session && ARENA.session.scope === scope ? ARENA.session : savedTest(scope);
+    if (old && !opts.isRelearn && answered(old) && !confirm("You have an unfinished test with " + answered(old) + " answer(s). Start a new one and discard it?")) return;
+    if (old && !opts.isRelearn) dropTest(scope);
     var totalSec = Math.max(60, (opts.mins || 10) * 60);
     ARENA.session = {
+      scope: scope,
       title: opts.title || "Timed Test",
       mode: opts.mode || "custom_drill",
       difficulty: opts.difficulty || "mix",
@@ -1112,8 +1444,8 @@
     ARENA.currentIndex = 0;
     ARENA.phase = "running";
     if (!opts.untimed) startArenaTimer();
-    location.hash = "#test";
-    views.test();
+    keepTest();
+    if (location.hash === "#test") views.test(); else location.hash = "#test";
   }
   function launchQuickUnitDrill(unitId) {
     if (!unitId) { location.hash = "#test"; return; }
@@ -1125,7 +1457,8 @@
     var s = ARENA.session;
     if (!s) return;
     stopArenaTimer();
-    var keep = CI, elapsedSec = Math.max(1, (Date.now() - s.startedMs) / 1000);
+    if (!s.isRelearn) dropTest(s.scope);
+    var keep = CI, elapsedSec = Math.max(1, (Math.min(Date.now(), s.endMs || Infinity) - s.startedMs) / 1000);
     var ok = 0, sureWrong = 0, results = [];
     s.questions.forEach(function (entry, i) {
       use(entry.ci);
@@ -1144,11 +1477,9 @@
           logEvent("relearn", q.id, right);
         }
       } else {
-        var val = parseNumInput(ans);
         var want = entry.fresh ? entry.fresh.answer : q.numeric.answer;
-        var tol = q.numeric.tolerance != null ? q.numeric.tolerance : 0.01;
-        right = val !== null && !isNaN(val) && Math.abs(val - want) <= Math.max(tol, Math.abs(want) * 1e-6);
-        wantDisp = String(Math.round(want * 10000) / 10000);
+        right = isRight(parseAnswer(ans), want, q.numeric.tolerance);
+        wantDisp = showNumber(want);
         if (!s.isRelearn) {
           S.mastered[q.id] = { ok: right, attempts: ((S.mastered[q.id] || {}).attempts || 0) + 1, last: Date.now() };
           if (q.formula_id) creditAid(q.formula_id, right);
@@ -1192,11 +1523,11 @@
     if (location.hash === "#test") views.test(); else location.hash = "#test";
   }
 
-  views.test = function () {
+  views.test = function (keepForm) {
     if (ARENA.phase === "running" && ARENA.session) return renderArenaRunning();
     if (ARENA.phase === "review" && ARENA.reviewResult) return renderArenaReview();
     if (ALL) return mixedTestView();
-    syncArenaUnits();
+    if (keepForm !== true) syncArenaUnits();
     var cfg = ARENA.config;
     var modes = [
       { id: "quick_sprint", title: "Quick Sprint", desc: "8 mixed questions · 10 min", qtype: "all", count: 8, mins: 10 },
@@ -1205,10 +1536,10 @@
       { id: "custom_drill", title: "Custom Drill", desc: "Pick exact units, type & timer", qtype: cfg.qtype, count: cfg.count, mins: cfg.mins }
     ];
     var hist = (S.testHistory || []).slice().reverse();
-    var ex = D.exam, fmt = (ex && ex.format) || {}, dur = +fmt.duration_min || 120;
+    var ex = D.exam, fmt = (ex && ex.format) || {}, dur = ex ? examMinutes(ex) : 120;
 
     h('<div class="page-header"><div><h1 class="page-title">Timed Test Arena</h1>' +
-      '<p class="page-subtitle">Configurable sprints, numeric drills, and exam mocks with live countdown timers and step-by-step walkthroughs.</p></div></div>' +
+      '<p class="page-subtitle">Configurable sprints, numeric drills, and exam mocks with live countdown timers and step-by-step walkthroughs.</p></div></div>' + unfinishedHtml() +
 
       '<form id="arena-lobby" class="card" style="display:grid;gap:1rem">' +
         '<h2 class="card-title" style="margin:0">Configure Your Session</h2>' +
@@ -1243,7 +1574,7 @@
           '<label class="check"><input type="checkbox" id="cover-opts"' + (SET.coverOpts ? " checked" : "") + "> Cover choices first</label></div>" +
           '<button type="submit" class="btn-primary">Start Timed Test</button></div></form>' +
 
-      (ex ? '<div class="card"><div class="row" style="justify-content:space-between"><div><h3 style="margin:0">Written Mock Exam</h3><p class="field-hint" style="margin:0.2rem 0 0">' + esc(fmt.structure || "Full exam model") + " · " + dur + " min</p></div><button id=\"start-written\" class=\"btn-primary\">Start Written (" + dur + " min)</button></div></div>" : "") +
+      (ex ? '<div class="card"><div class="row" style="justify-content:space-between"><div><h3 style="margin:0">Written Mock Exam</h3><p class="field-hint" style="margin:0.2rem 0 0">' + esc(fmt.structure || "Full exam model") + (fmt.duration_min ? "" : " · the course files give no length, so set it yourself") + '</p></div><div class="row"><label>Minutes <input type="number" id="written-mins" min="10" max="300" value="' + dur + '" style="width:90px"></label><button id="start-written" class="btn-primary">Start Written</button></div></div></div>' : "") +
 
       '<div class="card"><h2 class="card-title" style="margin-top:0">Recent Timed Test History</h2>' +
         (hist.length ? '<div class="table-wrap"><table class="data-table"><thead><tr><th>Date</th><th>Mode</th><th>Difficulty</th><th>Score</th><th>Accuracy</th><th>Speed</th></tr></thead><tbody>' +
@@ -1252,25 +1583,35 @@
           }).join("") + "</tbody></table></div>"
           : '<p class="field-hint" style="margin:0">No timed tests completed yet.</p>') + "</div>");
 
-    on('input[name="mode"]', "change", function (e) {
-      var m = modes.filter(function (x) { return x.id === e.target.value; })[0];
-      if (!m) return;
-      cfg.mode = m.id; cfg.qtype = m.qtype; cfg.count = m.count; cfg.mins = m.mins;
-      views.test();
-    });
-    on("#u-all", "click", function () { $view.querySelectorAll(".u-cb").forEach(function (c) { c.checked = true; }); });
-    on("#u-none", "click", function () { $view.querySelectorAll(".u-cb").forEach(function (c) { c.checked = false; }); });
-    on(".preset-min", "click", function (e) { $view.querySelector("#a-mins").value = e.currentTarget.getAttribute("data-m"); });
-    on("#cover-opts", "change", function (e) { SET.coverOpts = !!e.target.checked; saveSettings(); });
-    on("#start-written", "click", function () { writtenExam(ex, dur); });
-    on("#arena-lobby", "submit", function (e) {
-      e.preventDefault();
+    wireUnfinished();
+    function readForm() {
       cfg.difficulty = ($view.querySelector('input[name="diff"]:checked') || {}).value || "mix";
       cfg.qtype = ($view.querySelector('input[name="qtype"]:checked') || {}).value || "all";
       cfg.units = Array.prototype.slice.call($view.querySelectorAll(".u-cb:checked")).map(function (c) { return c.value; });
       cfg.count = Math.max(1, Math.min(50, +$view.querySelector("#a-count").value || 8));
       cfg.mins = Math.max(1, Math.min(180, +$view.querySelector("#a-mins").value || 10));
       cfg.weakFirst = !!$view.querySelector("#a-weak").checked;
+    }
+    on('input[name="mode"]', "change", function (e) {
+      var m = modes.filter(function (x) { return x.id === e.target.value; })[0];
+      if (!m) return;
+      readForm();
+      cfg.mode = m.id; cfg.qtype = m.qtype; cfg.count = m.count; cfg.mins = m.mins;
+      redrawInPlace("#arena-lobby", function () { views.test(true); });
+    });
+    on("#u-all", "click", function () { $view.querySelectorAll(".u-cb").forEach(function (c) { c.checked = true; }); });
+    on("#u-none", "click", function () { $view.querySelectorAll(".u-cb").forEach(function (c) { c.checked = false; }); });
+    on(".preset-min", "click", function (e) { $view.querySelector("#a-mins").value = e.currentTarget.getAttribute("data-m"); });
+    on("#cover-opts", "change", function (e) { SET.coverOpts = !!e.target.checked; saveSettings(); });
+    on("#start-written", "click", function () {
+      if (isObj(SET["written:" + D.course]) && !confirm("Start again and discard the unfinished written exam?")) return;
+      var mins = clamp(+$view.querySelector("#written-mins").value || dur, 10, 300);
+      setSaved("written:" + D.course, { start: Date.now(), end: Date.now() + mins * 60000, mins: mins, phase: "write" });
+      location.hash = "#exam";
+    });
+    on("#arena-lobby", "submit", function (e) {
+      e.preventDefault();
+      readForm();
       SET.coverOpts = !!$view.querySelector("#cover-opts").checked; saveSettings();
       if (!cfg.units.length) return toast("Select at least one chapter");
       var qs = buildArenaQuestions(cfg.units, cfg.qtype, cfg.difficulty, cfg.count, cfg.weakFirst);
@@ -1281,6 +1622,7 @@
 
   function renderArenaRunning() {
     var s = ARENA.session, qs = s.questions, idx = Math.max(0, Math.min(ARENA.currentIndex, qs.length - 1));
+    if (s.at !== idx) { s.at = idx; keepTest(); }
     ARENA.currentIndex = idx;
     var entry = qs[idx], q = entry.q, keep = CI;
     use(entry.ci);
@@ -1301,12 +1643,7 @@
         ? '<div class="cover-box" id="ar-cov"><input type="text" class="scratch" placeholder="(optional) predict the answer or method first"><button type="button" id="ar-reveal">Show choices</button></div><div id="ar-opts" hidden>' + optsHtml + "</div>"
         : optsHtml);
     } else {
-      var fresh = entry.fresh;
-      var inputsHtml = fresh ? '<p class="muted drill-inputs">Numbers this time: ' + Object.keys(fresh.values).map(function (k) {
-        var isV = fresh.varied && fresh.varied.indexOf(k) >= 0;
-        return isV ? "<strong>" + esc(k) + " = " + esc(String(fresh.values[k])) + "</strong>" : esc(k) + " = " + esc(String(fresh.values[k]));
-      }).join(" · ") + "</p>" : "";
-      inputHtml = md(q.student_prompt) + inputsHtml + '<div class="field" style="max-inline-size:20rem"><label for="ar-num">Your Numeric Answer</label><input type="text" inputmode="decimal" id="ar-num" placeholder="e.g. 30.84 or 30,84" value="' + esc(savedAns != null ? savedAns : "") + '"></div>';
+      inputHtml = md(drillText(q, entry.fresh)) + drillInputs(entry.fresh) + '<div class="field" style="max-inline-size:20rem"><label for="ar-num">Your Numeric Answer</label><input type="text" inputmode="decimal" id="ar-num" placeholder="e.g. 30.84 or 1,250.5" value="' + esc(savedAns != null ? savedAns : "") + '"></div>';
     }
     var metaLine = (HUB ? esc(D.course) + " · " : "") + esc(unitTitle(q.unit)) + " · " + (q.kind === "mcq" ? "MCQ" : "Numeric Drill");
     use(keep);
@@ -1333,10 +1670,10 @@
       var has = s.answers[idx] !== undefined && s.answers[idx] !== null && String(s.answers[idx]).trim() !== "";
       if (p) p.classList.toggle("is-answered", has);
     }
-    on("#ar-reveal", "click", function () { s.revealed[idx] = true; renderArenaRunning(); });
-    on('input[name="ar-mcq"]', "change", function (e) { s.answers[idx] = +e.target.value; syncProgress(); });
-    on("#ar-sure", "change", function (e) { s.sure[idx] = !!e.target.checked; });
-    on("#ar-num", "input", function (e) { s.answers[idx] = e.target.value; syncProgress(); });
+    on("#ar-reveal", "click", function () { s.revealed[idx] = true; keepTest(); renderArenaRunning(); });
+    on('input[name="ar-mcq"]', "change", function (e) { s.answers[idx] = +e.target.value; keepTest(); syncProgress(); });
+    on("#ar-sure", "change", function (e) { s.sure[idx] = !!e.target.checked; keepTest(); });
+    on("#ar-num", "input", function (e) { s.answers[idx] = e.target.value; keepTest(); syncProgress(); });
     on("#ar-num", "keydown", function (e) {
       if (e.key === "Enter") { e.preventDefault(); if (idx < qs.length - 1) { ARENA.currentIndex++; renderArenaRunning(); } else document.getElementById("ar-submit").focus(); }
     });
@@ -1357,7 +1694,7 @@
         var k = map[String(e.key || "").toLowerCase()];
         if (k !== undefined && entry.order[k] !== undefined) {
           var rad = $view.querySelector('input[name="ar-mcq"][value="' + entry.order[k] + '"]');
-          if (rad) { e.preventDefault(); rad.checked = true; s.answers[idx] = entry.order[k]; syncProgress(); }
+          if (rad) { e.preventDefault(); rad.checked = true; s.answers[idx] = entry.order[k]; keepTest(); syncProgress(); }
         }
       }
     };
@@ -1381,12 +1718,12 @@
       var q = x.entry.q;
       var fb = q.kind === "mcq"
         ? renderMcqFeedback(q, x.ans, x.right, x.sure)
-        : renderDrillFeedback(q, x.right, x.entry.fresh ? x.entry.fresh.answer : q.numeric.answer, !!x.entry.fresh);
+        : renderDrillFeedback(q, x.right, x.entry.fresh ? x.entry.fresh.answer : q.numeric.answer, x.entry.fresh);
       return '<article class="exercise-card"><div class="exercise-header"><div class="row"><span class="qnum">' + (i + 1) + ".</span><strong>" + esc(q.id) + "</strong>" +
         '<span class="tag-badge badge-neutral">' + esc(q.unit) + '</span><span class="tag-badge ' + (x.right ? "badge-success" : "badge-danger") + '">' + (x.right ? "✓ Correct" : "✕ Incorrect") + "</span>" +
         (x.sure && !x.right ? '<span class="tag-badge badge-danger">Sure but wrong</span>' : "") + "</div>" +
-        '<span class="field-hint">Your answer: <code>' + esc(x.ans != null && x.ans !== "" ? (q.kind === "mcq" ? q.options[x.ans] : x.ans) : "(blank)") + "</code></span></div>" +
-        (q.kind === "mcq" ? md(q.question) : md(q.student_prompt)) + fb +
+        '<span class="field-hint">Your answer: ' + (x.ans != null && x.ans !== "" ? (q.kind === "mcq" ? mdi(q.options[x.ans]) : "<code>" + esc(x.ans) + "</code>") : "(blank)") + "</span></div>" +
+        (q.kind === "mcq" ? md(q.question) : md(drillText(q, x.entry.fresh)) + drillInputs(x.entry.fresh)) + fb +
         (hasAI() && q.kind === "mcq" ? '<div class="row"><button class="btn-sm ar-ai" data-i="' + i + '">Explain it differently (AI)</button></div><div id="ar-ai-' + i + '"></div>' : "") + "</article>";
     }).join("");
 
@@ -1406,7 +1743,7 @@
 
     on("#rv-relearn", "click", function () {
       var retryQs = missed.map(function (x) {
-        return { q: x.entry.q, ci: x.entry.ci, order: x.entry.q.kind === "mcq" ? shuffle([0, 1, 2, 3]) : null, fresh: x.entry.q.kind === "formula_drill" ? varyNumeric(x.entry.q.numeric) : null };
+        return { q: x.entry.q, ci: x.entry.ci, order: x.entry.q.kind === "mcq" ? shuffle([0, 1, 2, 3]) : null, fresh: x.entry.q.kind === "formula_drill" ? varyDrill(x.entry.q) : null };
       });
       startArenaSession(retryQs, { title: "Relearn", mode: "relearn", difficulty: "mix", untimed: true, isRelearn: true });
     });
@@ -1416,13 +1753,13 @@
     on("#rv-drill-w", "click", function () { launchQuickUnitDrill(weakUnit.id); });
     on(".ar-ai", "click", function (e) {
       var i = +e.currentTarget.getAttribute("data-i"), x = r.results[i], q = x.entry.q;
-      var courseObj = COURSES[x.entry.ci] || D, out = document.getElementById("ar-ai-" + i);
-      e.currentTarget.disabled = true; out.innerHTML = busyHint("Thinking…", "breathing");
+      var courseObj = COURSES[x.entry.ci] || D, out = document.getElementById("ar-ai-" + i), btn = e.currentTarget;
+      btn.disabled = true; out.innerHTML = busyHint("Thinking…", "breathing");
       var mine = x.ans != null && x.ans !== "" ? q.options[x.ans] : "(no answer)";
       ai("You are a patient tutor for '" + courseObj.course + "'. Explain in " + langName(courseObj) + " in under 180 words with a fresh analogy or simpler numeric example. Use $...$ for math.",
         [{ role: "user", text: "Question:\n" + q.question + "\nCorrect: " + q.options[q.correct] + "\nI chose: " + mine + "\nSolution:\n" + q.explanation }])
         .then(function (txt) { out.innerHTML = '<div class="solution">' + md(txt) + "</div>"; })
-        .catch(function (err) { out.innerHTML = '<span class="tag-badge badge-danger">' + esc(err.message) + "</span>"; e.currentTarget.disabled = false; });
+        .catch(function (err) { out.innerHTML = '<span class="tag-badge badge-danger">' + esc(err.message) + "</span>"; btn.disabled = false; });
     });
   }
 
@@ -1431,14 +1768,25 @@
     var m = markdown.match(/^#{1,3}\s*(Rezolvare|Solu[tț]i|Barem|Answer|Marking|Worked\s+solution|Grading|Rubric)/im);
     var q = m ? markdown.slice(0, m.index) : markdown, sol = m ? markdown.slice(m.index) : "";
     q = q.replace(/^#\s.*\n/, "");
-    var parts = [], re = /^##\s+(.+?)\(\s*(\d+(?:[.,]\d+)?)\s*(?:p(?:ct|uncte|ts?|oints?)?|marks?)\s*\)/gim, x;
-    while ((x = re.exec(q))) parts.push({ title: x[1].trim(), pts: parseFloat(x[2].replace(",", ".")) });
+    // "## Part I (30 points)", and also "## Paper 1 (90 minutes, 100 points)"
+    var parts = [], re = /^##\s+(.+?)\(([^()\n]*?\b)?(\d+(?:[.,]\d+)?)\s*(?:p(?:ct|uncte|ts?|oints?)?|marks?)\b[^()\n]*\)/gim, x;
+    while ((x = re.exec(q))) parts.push({ title: x[1].trim(), pts: parseFloat(x[3].replace(",", ".")) });
     return { questions: q, solutions: sol, parts: parts };
   }
-  function writtenExam(ex, dur) {
-    var e = splitExam(ex.markdown), t0 = Date.now(), end = Date.now() + dur * 60000;
+  function examMinutes(ex) {   // the plan, else what the exam itself says, else 120
+    var given = +((ex.format || {}).duration_min), q = splitExam(ex.markdown).questions, sum = 0, one;
+    if (given) return given;
+    (q.match(/^##\s.*?\d+\s*min(?:utes|ute)?\b/gim) || []).forEach(function (l) { sum += +l.match(/(\d+)\s*min(?:utes|ute)?\b/i)[1]; });
+    one = q.match(/\b(\d{2,3})\s*min(?:utes|ute)?\b/i);
+    return sum || (one ? +one[1] : 120);
+  }
+  function writtenExam(ex) {
+    var key = "written:" + D.course, run = SET[key];
+    if (!isObj(run)) { run = { start: Date.now(), end: Date.now() + examMinutes(ex) * 60000, mins: examMinutes(ex), phase: "write" }; setSaved(key, run); }
+    var e = splitExam(ex.markdown), t0 = run.start, end = run.end, dur = run.mins;
     stopTimer();
-    h('<div class="page-header"><div><h1 class="page-title">Written Mock Exam · ' + esc(D.course) + '</h1><p class="page-subtitle">Work on paper with no notes.</p></div></div>' +
+    if (run.phase === "mark") return finish();
+    h('<div class="page-header"><div><h1 class="page-title">Written Mock Exam · ' + esc(D.course) + '</h1><p class="page-subtitle">Work on paper with no notes. The clock keeps running if you open another page or close the app.</p></div></div>' +
       '<div class="timer" id="timer"></div><div class="card exam-paper">' + md(e.questions) + '</div><div class="row"><span class="spacer"></span><button class="btn-primary" id="finish">I\'m done: show solutions</button></div>');
     function tick() {
       var el = document.getElementById("timer"), left = Math.max(0, end - Date.now());
@@ -1449,7 +1797,8 @@
     on("#finish", "click", function () { if (confirm("Finish the exam and see the solutions?")) finish(); });
     function finish() {
       stopTimer();
-      var used = Math.round((Date.now() - t0) / 60000), parts = e.parts.length ? e.parts : [{ title: "Whole exam", pts: 10 }];
+      if (run.phase !== "mark") { run = Object.assign({}, run, { phase: "mark", used: Math.round((Math.min(Date.now(), end) - t0) / 60000) }); setSaved(key, run); }
+      var used = run.used, parts = e.parts.length ? e.parts : [{ title: "Whole exam", pts: 10 }];
       var max = parts.reduce(function (a, p) { return a + p.pts; }, 0);
       h('<h1>Mark Your Exam</h1><p class="sub">Time used: ' + used + " of " + dur + ' min. Enter your points below.</p>' +
         '<details class="aid"><summary>Show exam questions</summary><div class="exam-paper">' + md(e.questions) + "</div></details>" +
@@ -1460,12 +1809,13 @@
       on("#save-exam", "click", function () {
         var score = 0; $view.querySelectorAll(".pts").forEach(function (inp) { score += Math.min(+inp.max, Math.max(0, +inp.value || 0)); });
         (S.exams = S.exams || []).push({ date: today(), type: "written", score: score, max: max, minutes: used });
+        setSaved(key, null);
         save(); updateHeaderPills(); toast("Saved: " + score + " / " + max); ARENA.phase = "lobby"; location.hash = "#test";
       });
     }
   }
   views.exam = function () {
-    if (D.exam) writtenExam(D.exam, +((D.exam.format || {}).duration_min) || 120);
+    if (D.exam) writtenExam(D.exam);
     else { ARENA.phase = "lobby"; views.test(); }
   };
 
@@ -1586,7 +1936,7 @@
       "\nMisconceptions: " + (q.misconceptions || []).map(function (m) { return m.claim; }).join("; ") + "\nFollow-ups: " + (q.follow_ups || []).join("; ");
   }
   function feynmanSession(q) {
-    var turns = [{ role: "model", text: q.student_prompt }];
+    var turns = [{ role: "model", text: q.student_prompt }], ci = CI;
     function draw() {
       h('<div class="row" style="margin-bottom:0.5rem"><a href="#feynman">← All topics</a></div><h1>' + mdi(q.concept) + '</h1><p class="sub">' + esc(unitTitle(q.unit)) + " · you are the professor</p>" +
         '<div class="card" id="chat">' + turns.map(function (t) {
@@ -1599,10 +1949,11 @@
         var txt = $view.querySelector("#expl").value.trim();
         if (!txt) return toast("Write your explanation first");
         turns.push({ role: "user", text: txt }); draw();
+        var page = PAGE;
         $view.querySelector("#chat").insertAdjacentHTML("beforeend", busyHint("Student is thinking…", "breathing"));
         ai(feynmanSystem(q), [{ role: "user", text: "(Class begins.)" }].concat(turns))
-          .then(function (r) { turns.push({ role: "model", text: r }); draw(); })
-          .catch(function (err) { turns.pop(); draw(); var box = $view.querySelector("#expl"); if (box) { box.value = txt; box.focus(); } toast("AI error: " + err.message); });
+          .then(function (r) { if (PAGE !== page) return; turns.push({ role: "model", text: r }); draw(); })
+          .catch(function (err) { if (PAGE !== page) return; turns.pop(); draw(); var box = $view.querySelector("#expl"); if (box) { box.value = txt; box.focus(); } toast("AI error: " + err.message); });
       });
       on("#finish", "click", function () {
         if (turns.length < 2) return toast("Explain at least once first");
@@ -1636,9 +1987,11 @@
       });
     }
     function record(sc) {
-      var st = S.feynman[q.id] || { attempts: 0, best: 0 };
-      st.attempts++; st.best = Math.max(st.best, sc); st.last = Date.now();
-      S.feynman[q.id] = st; logEvent("feynman", q.id, sc >= 70); save();
+      inCourse(ci, function () {   // the grade can arrive after the student has opened another course
+        var st = S.feynman[q.id] || { attempts: 0, best: 0 };
+        st.attempts++; st.best = Math.max(st.best, sc); st.last = Date.now();
+        S.feynman[q.id] = st; logEvent("feynman", q.id, sc >= 70); save();
+      });
     }
     draw();
   }
@@ -1687,12 +2040,12 @@
     var aidHtml = {
       intuition: mem.intuition ? md(mem.intuition) : "",
       mnemonic: mem.mnemonic ? md(mem.mnemonic) : "",
-      derivation: (mem.derivation || []).length ? "<ol>" + mem.derivation.map(function (s) { return "<li>" + md(s) + "</li>"; }).join("") + "</ol>" : "",
-      chunks: (mem.chunks || []).length ? "<table>" + mem.chunks.map(function (c) { return "<tr><td>" + tex(c.part, false) + "</td><td>" + mdi(c.meaning) + "</td></tr>"; }).join("") + "</table>" : "",
+      derivation: [].concat(mem.derivation || []).length ? "<ol>" + [].concat(mem.derivation).map(function (s) { return "<li>" + md(s) + "</li>"; }).join("") + "</ol>" : "",
+      chunks: Array.isArray(mem.chunks) && mem.chunks.length ? "<table>" + mem.chunks.map(function (c) { return "<tr><td>" + tex(c.part, false) + "</td><td>" + mdi(c.meaning) + "</td></tr>"; }).join("") + "</table>" : "",
       example: mem.example ? md(mem.example) : ""
     };
     var aids = order.filter(function (k) { return aidHtml[k]; });
-    var extra = mem.extra || [], aiList = S.aiAids[fid] || [];
+    var extra = [].concat(mem.extra || []), aiList = S.aiAids[fid] || [];
     var drills = items("formula_drill").filter(function (q) { return q.formula_id === fid; });
 
     h('<div class="row" style="margin-bottom:0.5rem"><a href="#formulas">← All formulas</a><span class="spacer"></span><span class="pill ' + mastery(fid)[1] + '">' + mastery(fid)[0] + "</span></div>" +
@@ -1711,7 +2064,7 @@
       ((f.variables || []).length >= 2 ? '<div class="card"><h3>2 · What does each symbol mean?</h3><div id="symq"></div></div>' : "") +
       drills.map(function (q, i) {
         if (q.drill_type === "apply" && q.numeric) {
-          q._fresh = varyNumeric(q.numeric);
+          q._fresh = varyDrill(q);
           q._answer = q._fresh ? q._fresh.answer : q.numeric.answer;
           return '<div class="card drill-panel" data-di="' + i + '">' + drillInner(q, i) + "</div>";
         }
@@ -1719,54 +2072,53 @@
       }).join(""));
 
     function drillInner(q, i) {
-      var fresh = q._fresh, canVary = !!(q.numeric && q.numeric.expr && q.numeric.vary);
-      var inputsHtml = fresh ? '<p class="muted drill-inputs">Numbers this time: ' + Object.keys(fresh.values).map(function (k) {
-        var isV = fresh.varied && fresh.varied.indexOf(k) >= 0;
-        return isV ? "<strong>" + esc(k) + " = " + esc(String(fresh.values[k])) + "</strong>" : esc(k) + " = " + esc(String(fresh.values[k]));
-      }).join(" · ") + "</p>" : "";
-      return "<h3>" + (i + 3) + " · " + esc(q.drill_type.replace("_", " ")) + "</h3>" + md(q.student_prompt) + inputsHtml +
+      return "<h3>" + (i + 3) + " · " + esc(q.drill_type.replace("_", " ")) + "</h3>" + md(drillText(q, q._fresh)) + drillInputs(q._fresh) +
         '<div class="row"><input type="text" inputmode="decimal" class="num" placeholder="your answer"><button class="btn-primary chk">Check</button>' +
-        (canVary ? '<button class="new-num">New numbers</button>' : "") +
+        (canVary(q) ? '<button class="new-num">New numbers</button>' : "") +
         (hasAI() ? '<button class="soc-hint">Socratic hint (AI)</button>' : "") +
         '<span class="res"></span></div><div class="soc-box"></div><div class="drill-sol"></div>';
     }
     function bindDrill(i) {
       var panel = $view.querySelector('.drill-panel[data-di="' + i + '"]');
       if (!panel) return;
-      var q = drills[i], inp = panel.querySelector(".num"), chk = panel.querySelector(".chk"), nw = panel.querySelector(".new-num");
+      var q = drills[i], inp = panel.querySelector(".num"), chk = panel.querySelector(".chk"), seen = false, nw = panel.querySelector(".new-num");
       var soc = attachSocratic(panel.querySelector(".soc-box"), panel.querySelector(".soc-hint"), function () {
-        return { course: D, formula: f, q: q, inputs: q._fresh ? q._fresh.values : (q.numeric && q.numeric.inputs) || {}, attempt: inp ? inp.value.trim() : "" };
+        return { course: D, formula: f, q: q, text: drillText(q, q._fresh), inputs: q._fresh ? q._fresh.values : (q.numeric && q.numeric.inputs) || {}, attempt: inp ? inp.value.trim() : "" };
       });
       function check() {
-        var val = parseNumInput(inp ? inp.value : "");
+        var val = parseAnswer(inp ? inp.value : "");
         if (val === null) return toast("Enter a number first");
-        if (isNaN(val)) return toast("Enter a valid number");
+        if (!val.length) return toast("Enter a valid number, for example 1250.5 or 1,250.5");
         var want = q._answer != null ? q._answer : q.numeric.answer;
-        var tol = q.numeric.tolerance != null ? q.numeric.tolerance : 0.01;
-        var okk = Math.abs(val - want) <= Math.max(tol, Math.abs(want) * 1e-6);
-        panel.querySelector(".res").innerHTML = okk ? '<span class="tag-badge badge-success">✓ correct</span>' : '<span class="tag-badge badge-danger">expected ' + (Math.round(want * 10000) / 10000) + "</span>";
-        panel.querySelector(".drill-sol").innerHTML = renderDrillFeedback(q, okk, want, !!q._fresh);
-        creditAid(fid, okk); logEvent("drill", q.id, okk); save();
+        var okk = isRight(val, want, q.numeric.tolerance);
+        panel.querySelector(".res").innerHTML = okk ? '<span class="tag-badge badge-success">✓ correct</span>' : '<span class="tag-badge badge-danger">expected ' + showNumber(want) + "</span>";
+        panel.querySelector(".drill-sol").innerHTML = renderDrillFeedback(q, okk, want, q._fresh);
+        if (!seen) { seen = true; countDrill(q, okk); }
+        else toast("You have already seen this answer, so this try is not counted." + (canVary(q) ? " Press New numbers." : ""));
       }
       if (chk) chk.addEventListener("click", check);
       if (inp) inp.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); check(); } });
       if (nw) nw.addEventListener("click", function () {
-        q._fresh = varyNumeric(q.numeric); q._answer = q._fresh ? q._fresh.answer : q.numeric.answer;
+        q._fresh = varyDrill(q); q._answer = q._fresh ? q._fresh.answer : q.numeric.answer;
         soc.reset(); panel.innerHTML = drillInner(q, i); bindDrill(i);
       });
     }
-    on("details.aid", "toggle", function (e) { if (e.target.open) { var k = e.target.getAttribute("data-aid"); if (k !== "ai") { st.lastAid = k; save(); } } });
+    on("details.aid", "toggle", function (e) { if (e.target.open) { var k = e.target.getAttribute("data-aid"); if (k !== "ai") { fstate(fid).lastAid = k; save(); } } });
     on("#hide", "click", function () { var b = $view.querySelector("#fbox"); b.style.filter = b.style.filter ? "" : "blur(9px)"; });
     on(".sr", "click", function (e) { var v = +e.currentTarget.getAttribute("data-ok"); creditAid(fid, v === 2); logEvent("formula", fid, v === 2); save(); toast(v === 2 ? "Nice. Logged." : "Logged."); });
     var sym = $view.querySelector("#symq");
     if (sym) symbolQuiz(f, sym);
     drills.forEach(function (q, i) { if (q.drill_type === "apply" && q.numeric) bindDrill(i); });
     on("#gen", "click", function (e) {
-      var out = $view.querySelector("#genout"); e.currentTarget.disabled = true; out.innerHTML = busyHint("Creating…", "composing");
+      var out = $view.querySelector("#genout"), btn = e.currentTarget, page = PAGE, ci = CI;
+      btn.disabled = true; out.innerHTML = busyHint("Creating…", "composing");
       ai("Create ONE vivid, mathematically accurate memory aid in " + langName(D) + " (<150 words, $...$ math).",
         [{ role: "user", text: "Formula " + f.id + " (" + f.name + "): $" + f.latex + "$\nBest techniques: " + aidOrder().slice(0, 2).join(", ") + "\nMistakes: " + [].concat(f.common_mistakes || []).join("; ") }])
-        .then(function (txt) { (S.aiAids[fid] = S.aiAids[fid] || []).push(txt); save(); views.formula(fid); })
-        .catch(function (err) { out.innerHTML = '<span class="tag-badge badge-danger">' + esc(err.message) + "</span>"; e.currentTarget.disabled = false; });
+        .then(function (txt) {
+          inCourse(ci, function () { (S.aiAids[fid] = S.aiAids[fid] || []).push(txt); save(); });
+          if (PAGE === page) redrawInPlace("#gen", function () { views.formula(fid); }); else toast("Your new memory aid is saved with the formula.");
+        })
+        .catch(function (err) { out.innerHTML = '<span class="tag-badge badge-danger">' + esc(err.message) + "</span>"; btn.disabled = false; });
     });
   };
   function symbolQuiz(f, box) {
@@ -1803,10 +2155,10 @@
       Object.keys(TECHNIQUES).map(function (k) { return '<label class="check"><input type="checkbox" class="tech" value="' + k + '"' + ((SET.liked || []).indexOf(k) >= 0 ? " checked" : "") + "> " + TECHNIQUES[k] + "</label>"; }).join("") + "</div>" +
       '<div class="card"><h3>Interface Sounds</h3><label class="check"><input type="checkbox" id="set-sounds"' + (SET.sounds ? " checked" : "") + "> Play a short sound for answers and finished tests</label></div>" +
       '<div class="card"><h3>Progress Backup</h3><p class="field-hint">' + (HUB && ALL ? "Exports every course in one file." : "Exports " + esc(D.course) + ".") + ' Drop in <code>_guide/progress/</code> and run <code>/study-review</code> for a targeted review.</p><div class="row">' +
-      '<button id="export">Export progress</button><label class="btn">Import <input type="file" id="import" accept=".json" hidden></label><span class="spacer"></span><button class="bad" id="reset">Reset progress (' + esc(HUB && ALL ? "all courses" : D.course) + ")</button></div></div>" +
-      (DESKTOP ? '<div class="card"><h3>SQLite Database <span class="desktop-badge">Active</span></h3><p class="field-hint">All answers, FSRS-6 intervals, Feynman scores, and settings save automatically to your local SQLite database. <code>/study-review</code> reads it directly — no manual JSON export needed.</p><p class="field-hint"><code>' + esc(DESKTOP.dbPath) + "</code></p></div>" : ""));
+      '<button id="export">Export progress</button><label class="btn">Import <input type="file" id="import" accept=".json" hidden></label>'+ (!(HUB && ALL) && hasBackup(D.course) ? '<button id="restore">Undo last import or reset (' + esc(hasBackup(D.course)) + ")</button>" : "") + '<span class="spacer"></span><button class="bad" id="reset">Reset progress (' + esc(HUB && ALL ? "all courses" : D.course) + ")</button></div></div>" +
+      (DESKTOP ? '<div class="card"><h3>SQLite Database <span class="desktop-badge">Active</span></h3><p class="field-hint">All answers, FSRS-6 intervals, Feynman scores, and settings save automatically to your local SQLite database. <code>/study-review</code> reads it directly — no manual JSON export needed. Progress from the browser version is kept in that browser: to bring it here, use Export there and Import here.</p><p class="field-hint"><code>' + esc(DESKTOP.dbPath) + "</code></p></div>" : ""));
 
-    function readAI() { SET.provider = $view.querySelector("#prov").value; SET.apiKey = $view.querySelector("#key").value.trim(); SET.model = $view.querySelector("#model").value.trim() || PROVIDERS[SET.provider].model; save(); }
+    function readAI() { SET.provider = $view.querySelector("#prov").value; SET.apiKey = $view.querySelector("#key").value.trim(); SET.model = $view.querySelector("#model").value.trim() || PROVIDERS[SET.provider].model; saveSettings(); }
     on("#prov", "change", function (e) {
       var k = e.target.value, m = $view.querySelector("#model");
       var isDef = Object.keys(PROVIDERS).some(function (x) { return PROVIDERS[x].model === m.value; });
@@ -1818,7 +2170,7 @@
     on("#npd", "change", function (e) { var v = parseInt(e.target.value, 10); SET.newPerDay = isNaN(v) ? 20 : Math.max(0, v); saveSettings(); });
     on("#set-sounds", "change", function (e) { SET.sounds = !!e.target.checked; saveSettings(); if (window.StudyUI) window.StudyUI.setSounds(SET.sounds); });
     on("#ret", "change", function (e) { SET.retention = clamp(+e.target.value || 0.9, 0.75, 0.97); saveSettings(); });
-    on(".tech", "change", function () { SET.liked = Array.prototype.slice.call($view.querySelectorAll(".tech:checked")).map(function (c) { return c.value; }); save(); });
+    on(".tech", "change", function () { SET.liked = Array.prototype.slice.call($view.querySelectorAll(".tech:checked")).map(function (c) { return c.value; }); saveSettings(); });
     on("#export", "click", function () {
       var data, name;
       if (HUB && ALL) {
@@ -1832,37 +2184,64 @@
     on("#import", "change", function (e) {
       var file = e.target.files[0]; if (!file) return;
       file.text().then(function (t) {
-        var s; try { s = JSON.parse(t); } catch (err) { return toast("Invalid JSON file"); }
-        if (!s || typeof s !== "object") return toast("Invalid progress file");
-        if (s.hub && s.courses) Object.keys(s.courses).forEach(function (name) {
-          localStorage.setItem("studyapp:v1:" + name, JSON.stringify(s.courses[name]));
-          if (DESKTOP) queueDesktopSave(name, s.courses[name], null);
-        });
-        else {
-          var clean = Object.assign({}, s), srcCourse = clean.course;
-          delete clean.course; delete clean.exported; delete clean.settings;
-          if (HUB && srcCourse) {
-            if (!COURSES.some(function (c) { return c.course === srcCourse; })) return toast("No course in Hub named: " + srcCourse);
-            localStorage.setItem("studyapp:v1:" + srcCourse, JSON.stringify(clean));
-            if (DESKTOP) queueDesktopSave(srcCourse, clean, null);
-          } else if (HUB && ALL) return toast("Open that specific course first to import a legacy export.");
-          else {
-            if (srcCourse && srcCourse !== D.course && !confirm('File is for "' + srcCourse + '", not "' + D.course + '". Import anyway?')) return;
-            localStorage.setItem(KEY, JSON.stringify(clean));
-            if (DESKTOP) queueDesktopSave(D.course, clean, null);
+        e.target.value = "";
+        var s = parseJson(t), jobs = [];
+        if (isObj(s) && s.hub === true && isObj(s.courses)) {
+          Object.keys(s.courses).forEach(function (name) {
+            if (COURSES.some(function (c) { return c.course === name; }) && looksLikeProgress(s.courses[name])) jobs.push([name, s.courses[name]]);
+          });
+          if (!HUB) jobs = jobs.filter(function (j) { return j[0] === D.course; });
+          if (!jobs.length) return toast("That file has no progress for " + (HUB ? "these courses" : D.course) + ". Nothing was changed.");
+        } else {
+          if (!looksLikeProgress(s)) return toast("That is not a progress file from this app. Nothing was changed.");
+          var name = s.course || (HUB && ALL ? "" : D.course);
+          if (!name) return toast("Open that specific course first to import this file.");
+          if (HUB && s.course && !COURSES.some(function (c) { return c.course === name; })) return toast("No course in Hub named: " + name);
+          if (!HUB && name !== D.course) {
+            if (!confirm('File is for "' + name + '", not "' + D.course + '". Import anyway?')) return;
+            name = D.course;
           }
+          jobs.push([name, s]);
         }
-        use(CI); updateHeaderPills(); toast("Progress imported");
-      });
+        var text = jobs.map(function (j) {
+          var ci = COURSES.findIndex(function (c) { return c.course === j[0]; }), now = "";
+          inCourse(ci, function () { now = progressSummary(S); });
+          return j[0] + "\n  now: " + now + "\n  file: " + progressSummary(clean(j[1]));
+        }).join("\n");
+        if (!confirm("Replace the progress saved here with this file?\n\n" + text + "\n\nYou can undo this in Settings.")) return;
+        Promise.all(jobs.map(function (j) { return replaceState(j[0], j[1]); })).then(function () {
+          use(CI); updateHeaderPills(); views.settings(); toast("Progress imported");
+        });
+      }).catch(function (err) { toast("Could not import: " + err.message); });
+    });
+    on("#restore", "click", function () {
+      if (!confirm("Go back to the progress from before the last import or reset of " + D.course + "?")) return;
+      var done = function () { use(CI); updateHeaderPills(); views.settings(); toast("Previous progress restored"); };
+      if (DESKTOP) {
+        return desktopPost("/api/restore", { course: D.course }).then(function (res) {
+          if (!res.ok) return toast(res.error || "Nothing to restore");
+          DESKTOP.states[D.course] = res.state; SAVED[D.course] = JSON.stringify(res.state); (DESKTOP.revs = DESKTOP.revs || {})[D.course] = res.rev;
+          done();
+        });
+      }
+      replaceState(D.course, parseJson(localStorage.getItem(KEY + ":before")).state).then(done);
     });
     on("#reset", "click", function () {
       if (HUB && ALL) {
         if (!confirm("Delete all progress for ALL " + COURSES.length + " courses?")) return;
-        var keep = CI; COURSES.forEach(function (_, i) { use(i); S = blank(); save(); }); use(keep); toast("All courses reset");
-      } else if (confirm("Delete all progress for " + D.course + "?")) { S = blank(); save(); toast("Reset"); }
+        COURSES.forEach(function (c) { replaceState(c.course, blank()); }); use(CI); toast("All courses reset");
+      } else if (confirm("Delete all progress for " + D.course + "?")) { replaceState(D.course, blank()); use(CI); views.settings(); toast("Reset"); }
       updateHeaderPills();
     });
   };
+  function looksLikeProgress(s) {
+    if (!isObj(s) || "items" in s || "units" in s) return false;
+    var b = blank(), known = Object.keys(b).filter(function (k) { return k in s; });
+    return known.length >= 2 && known.some(function (k) { return (Array.isArray(b[k]) ? Array.isArray(s[k]) : isObj(s[k])) && k !== "formulas"; });
+  }
+  function progressSummary(s) {
+    return Object.keys(s.cards).length + " cards, " + Object.keys(s.mcq).length + " questions, " + s.testHistory.length + " tests";
+  }
 
   // ---------- Study Hub: All Courses ----------
   function hubHome() {
@@ -1966,10 +2345,11 @@
     startArenaSession(shuffle(list).slice(0, 10), { title: "Mixed Hub Test", mode: "mixed_hub", mins: 15, isMixed: true });
   }
   function mixedTestView() {
-    h('<div class="page-header"><div><h1 class="page-title">Mixed Tests</h1><p class="page-subtitle">Interleaved across all ' + COURSES.length + " courses.</p></div></div>" +
+    h('<div class="page-header"><div><h1 class="page-title">Mixed Tests</h1><p class="page-subtitle">Interleaved across all ' + COURSES.length + " courses.</p></div></div>" + unfinishedHtml() +
       '<div class="card"><h3>Mixed test (10 questions)</h3><p class="field-hint">Weighted toward your nearest exam and weakest chapters.</p>' +
       '<div class="row"><label class="check"><input type="checkbox" id="cover-opts"' + (SET.coverOpts ? " checked" : "") + '> Cover choices first</label><button class="btn-primary" id="mt">Start Mixed Test</button></div></div>');
     on("#cover-opts", "change", function (e) { SET.coverOpts = !!e.target.checked; saveSettings(); });
+    wireUnfinished();
     on("#mt", "click", function () { SET.coverOpts = !!$view.querySelector("#cover-opts").checked; saveSettings(); mixedTest(); });
   }
   function chooseCourse() {
@@ -2003,7 +2383,7 @@
     });
     if (HUB) list.push({ id: "courses", label: "Switch course", crumb: "Courses", group: "Jump to", children: [{ course: "All courses" }].concat(COURSES).map(function (c, i) {
       return { id: "course-" + i, group: "Jump to", label: c.course, action: function () {
-        stopArenaTimer(); ARENA.phase = "lobby"; ARENA.session = null; selectCourse(i - 1); go("#home")();
+        leaveTest(); selectCourse(i - 1); go("#home")();
       } };
     }) });
     if (!ALL && D.units.length) list.push({ id: "chapters", label: "Open a chapter", crumb: "Chapters", group: "Jump to", children: D.units.map(function (u) {
@@ -2020,7 +2400,8 @@
     stopTimer();
     KEY_HANDLER = null;
     var hash = location.hash.replace(/^#/, "") || "home";
-    var parts = hash.split("/"), name = parts[0], arg = decodeURIComponent(parts.slice(1).join("/"));
+    var parts = hash.split("/"), name = parts[0], arg = parts.slice(1).join("/");
+    try { arg = decodeURIComponent(arg); } catch (e) {}
     document.querySelectorAll("#nav a").forEach(function (a) {
       var active = a.getAttribute("data-view") === (name === "formula" ? "formulas" : name === "exam" ? "test" : name);
       a.classList.toggle("active", active);
@@ -2045,7 +2426,7 @@
     sel.id = "course-sel";
     sel.setAttribute("aria-label", "Select course");
     sel.innerHTML = '<option value="-1">All courses</option>' + COURSES.map(function (c, i) { return '<option value="' + i + '">' + esc(c.course) + "</option>"; }).join("");
-    sel.addEventListener("change", function () { stopArenaTimer(); ARENA.phase = "lobby"; ARENA.session = null; selectCourse(+sel.value); location.hash = "#home"; route(); });
+    sel.addEventListener("change", function () { leaveTest(); selectCourse(+sel.value); location.hash = "#home"; route(); });
     document.getElementById("course-area").appendChild(sel);
     var saved = -1;
     if (DESKTOP && DESKTOP.initialCourse) {
@@ -2071,9 +2452,17 @@
     KEY_HANDLER(e);
   });
   window.addEventListener("storage", function (e) {
-    if (e.key === SETKEY) SET = loadSettings();
-    else if (e.key === KEY && !ALL) { S = loadState(D.course); updateHeaderPills(); }
+    if (DESKTOP) return;
+    if (e.key === SETKEY) { SET = loadSettings(); noteSettings(); }
+    else if (e.key === KEY || (ALL && e.key && COURSES.some(function (c) { return e.key === storeKey(c.course); }))) {
+      S = loadState(D.course); updateHeaderPills();
+      if ((location.hash.replace(/^#/, "") || "home") === "home" && document.hidden) route();
+    }
   });
   window.addEventListener("hashchange", route);
+  document.addEventListener("click", function (e) {   // a link to the page already open redraws it (e.g. "All topics" in a Feynman talk)
+    var a = e.target.closest && e.target.closest('a[href^="#"]');
+    if (a && !e.defaultPrevented && a.getAttribute("href") === location.hash) route();
+  });
   route();
 })();

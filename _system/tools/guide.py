@@ -64,6 +64,8 @@ Exit code 1 when validate finds errors or the PDF is over 100 pages.
 import argparse
 import base64
 import datetime
+import hashlib
+import html
 import json
 import os
 import re
@@ -71,6 +73,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import unicodedata
 from pathlib import Path
 
 try:  # accented letters on Windows consoles
@@ -101,8 +105,28 @@ def guide_dir(course_dir: Path) -> Path:
 def load_json(path: Path):
     if not path.exists():
         return None
-    with path.open(encoding="utf-8") as f:
+    with path.open(encoding="utf-8-sig") as f:      # -sig: Windows editors may add a byte order mark
         return json.load(f)
+
+
+def write_whole(path: Path, text: str) -> None:
+    """Write a file in one step, so another agent or window never reads it half written."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    for wait in (0.1, 0.3, 1, None):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:     # Windows: another program has the file open for a moment
+            if wait is None:
+                tmp.unlink(missing_ok=True)
+                raise
+            time.sleep(wait)
+
+
+def file_title(course: str) -> str:
+    """The course title as it can stand in a file name: "A/B testing" becomes "A-B testing"."""
+    return re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "-", str(course)).strip(" .") or "Course"
 
 
 def load_plan(course_dir: Path):
@@ -116,30 +140,44 @@ def load_plan(course_dir: Path):
 
 
 def read_text(path: Path) -> str:
-    return path.read_text(encoding="utf-8") if path.exists() else ""
+    return path.read_text(encoding="utf-8-sig") if path.exists() else ""
 
 
 # ---------- page estimate ----------
 
-CHAPTER_OVERHEAD = 0.5   # each item starts on a new page and may end with an answers block
+CHAPTER_OVERHEAD = 0.45   # each item starts on a new page, so its last page is on average half empty
 COVER_PAGES = 1
 
 
 def estimate_pages(md: str, words_per_page: float) -> float:
-    """Print estimate for one item, calibrated against the PDF export: prose words plus
-    allowances for display math, tables, headings and callouts, plus the page-break overhead."""
+    """Print estimate for one item. The weights come from comparing 117 chapters, tests and formula sheets
+    with the pages they took in the exported PDFs (typical error: a third of a page)."""
     if not md.strip():
         return 0.0
-    display_math = len(re.findall(r"\$\$.+?\$\$", md, flags=re.S))
-    table_rows = len(re.findall(r"^\s*\|.*\|\s*$", md, flags=re.M))
-    headings = len(re.findall(r"^#{1,6}\s", md, flags=re.M))
-    callouts = len(re.findall(r"^>\s*\[!", md, flags=re.M))
-    text = re.sub(r"\$\$.+?\$\$", " ", md, flags=re.S)
-    text = re.sub(r"\$[^$\n]+\$", " x ", text)
-    text = re.sub(r"[#>|*_`\[\]()!-]", " ", text)
-    words = len(text.split())
-    weighted = words + 25 * display_math + 10 * table_rows + 25 * headings + 15 * callouts
+
+    def words(text):
+        text = re.sub(r"\$[^$\n]+\$", " x ", re.sub(r"\$\$.+?\$\$", " ", text, flags=re.S))
+        return len(re.sub(r"[#>|*_`\[\]()!-]", " ", text).split())
+    lines = md.splitlines()
+    table = [ln for ln in lines if re.match(r"\s*>?\s*\|.*\|\s*$", ln)]
+    table = [ln for ln in table if not re.fullmatch(r"[\s>|:\-]+", ln)]
+    in_table = set(table)
+    table_words = words("\n".join(table))
+    prose_words = words("\n".join(ln for ln in lines if ln not in in_table))
+    if table_words > 4 * prose_words:       # a generated formula sheet: small print, one line or two per formula
+        weighted = 19.5 * len(table) + 0.62 * table_words
+    else:
+        weighted = (0.65 * prose_words + 1.4 * table_words
+                    + 20 * len(re.findall(r"\$\$.+?\$\$", md, flags=re.S))
+                    + 20 * len(re.findall(r"^#{1,6}\s", md, flags=re.M))
+                    + 40 * len(re.findall(r"^>\s*\[!", md, flags=re.M)))
     return weighted / words_per_page + CHAPTER_OVERHEAD
+
+
+def over_budget(it, pages: float) -> bool:
+    """More than 15% over the item's budget (and by at least half a page, the precision of the estimate)."""
+    budget = float(it.get("pages", 0) or 0)
+    return bool(budget) and it.get("kind") != "cheatsheet" and pages > max(1.15 * budget, budget + 0.5)
 
 
 def item_pages(gdir: Path, it, wpp) -> float:
@@ -169,23 +207,39 @@ def merge_parts(course_dir: Path):
     order = {it["id"]: n for n, it in enumerate(plan.get("items", []))}
     errors, warnings = [], []
 
-    def parts(folder):
+    broken = set()      # chapters whose file cannot be read: their last good version stays in the merged file
+
+    def parts(folder, key):
         files = sorted(folder.glob("*.json"), key=lambda f: (order.get(f.stem, 999), f.stem))
         out = []
         for f in files:
             try:
-                out.append((f, load_json(f) or {}))
-            except json.JSONDecodeError as e:
+                d = load_json(f)
+            except (json.JSONDecodeError, UnicodeDecodeError) as e:
                 errors.append(f"{folder.name}/{f.name} is not valid JSON: {e}")
+                broken.add(f.stem)
+                continue
+            if not isinstance(d, dict) or not isinstance(d.get(key, []), list) or not all(isinstance(x, dict) for x in d.get(key, [])):
+                errors.append(f'{folder.name}/{f.name} must be {{"unit": "{f.stem}", "{key}": [ {{...}}, ... ]}}')
+                broken.add(f.stem)
+                continue
+            out.append((f, d))
         return out
+
+    def merged(path):
+        try:
+            d = load_json(path)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return {}
+        return d if isinstance(d, dict) else {}
 
     fdir, bdir = gdir / "formulas", gdir / "bank"
     if fdir.is_dir():
-        f_files = parts(fdir)
+        f_files = parts(fdir, "formulas")
         f_path = gdir / "formulas.json"
         skip_f = False
         if f_files and f_path.exists():
-            existing = load_json(f_path) or {}
+            existing = merged(f_path)
             if not existing.get("_generated"):
                 part_units = {d.get("unit") or f.stem for f, d in f_files}
                 extra_units = sorted({x.get("unit") for x in existing.get("formulas", []) if x.get("unit") and x.get("unit") not in part_units})
@@ -194,7 +248,7 @@ def merge_parts(course_dir: Path):
                                   + ", ".join(extra_units) + "); split existing units into formulas/<ID>.json first to avoid losing them")
                     skip_f = True
         if not skip_f:
-            formulas = []
+            formulas = [x for x in merged(f_path).get("formulas", []) if x.get("unit") in broken]
             for f, d in f_files:
                 unit = d.get("unit") or f.stem
                 if unit != f.stem:
@@ -206,15 +260,15 @@ def merge_parts(course_dir: Path):
                     if m and m.group(1) != f.stem:
                         warnings.append(f"formulas/{f.name}: {x.get('id')} belongs in formulas/{m.group(1)}.json")
                     formulas.append(x)
-            f_path.write_text(json.dumps(
+            write_whole(f_path, json.dumps(
                 {"course": plan.get("course"), "_generated": GENERATED_NOTE.format(dir="formulas"), "formulas": formulas},
-                ensure_ascii=False, indent=1), encoding="utf-8")
+                ensure_ascii=False, indent=1))
     if bdir.is_dir():
-        b_files = parts(bdir)
+        b_files = parts(bdir, "items")
         b_path = gdir / "question_bank.json"
         skip_b = False
         if b_files and b_path.exists():
-            existing = load_json(b_path) or {}
+            existing = merged(b_path)
             if not existing.get("_generated"):
                 part_units = {d.get("unit") or f.stem for f, d in b_files}
                 extra_units = sorted({q.get("unit") for q in existing.get("items", []) if q.get("unit") and q.get("unit") not in part_units})
@@ -223,7 +277,7 @@ def merge_parts(course_dir: Path):
                                   + ", ".join(extra_units) + "); split existing units into bank/<ID>.json first to avoid losing them")
                     skip_b = True
         if not skip_b:
-            items = []
+            items = [q for q in merged(b_path).get("items", []) if q.get("unit") in broken]
             for f, d in b_files:
                 unit = d.get("unit") or f.stem
                 for q in d.get("items", []):
@@ -232,9 +286,9 @@ def merge_parts(course_dir: Path):
                     if q["unit"] != f.stem:
                         warnings.append(f"bank/{f.name}: item {q.get('id')} has unit {q['unit']}, expected {f.stem}")
                     items.append(q)
-            b_path.write_text(json.dumps(
+            write_whole(b_path, json.dumps(
                 {"course": plan.get("course"), "version": 1, "_generated": GENERATED_NOTE.format(dir="bank"), "items": items},
-                ensure_ascii=False, indent=1), encoding="utf-8")
+                ensure_ascii=False, indent=1))
     write_formula_index(course_dir)
     return errors, warnings
 
@@ -252,7 +306,7 @@ def write_formula_index(course_dir: Path) -> None:
         if len(latex) > 90:
             latex = latex[:87] + "..."
         lines.append(f"{f.get('id')} | {f.get('name', '')} | {latex} | {f.get('unit', '')}")
-    (gdir / "formula-index.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    write_whole(gdir / "formula-index.md", "\n".join(lines) + "\n")
 
 
 def cmd_usage_quiet(course_dir: Path) -> None:
@@ -363,13 +417,15 @@ def render_pages(pdf: Path, pages, img_dir: Path, stem: str) -> dict:
     return out
 
 
-CLEAN_VERSION = 2   # bump when the cleaning below changes: forces a fresh extract
+CLEAN_VERSION = 3   # bump when the cleaning below changes: forces a fresh extract
 
 
 def _norm_line(line: str) -> str:
     """Key for spotting repeated lines. Digits are ignored only in short lines (page and slide
     numbers in footers), so content lines that differ only in their numbers are never merged."""
     t = re.sub(r"\s+", " ", line).strip().lower()
+    if re.search(r"[=%+×*]", t):     # "4712 = 442" is content, not a page number
+        return t
     return re.sub(r"\d+", "#", t) if len(t) <= 60 else t
 
 
@@ -428,7 +484,7 @@ def suggest_budget(index: dict) -> str:
     tokens = sum(index[k].get("tokens", 0) for k in units)
     if not units:
         return ""
-    content = max(4, round(tokens / 1400))
+    content = max(3 * len(units), round(tokens / 1400))      # a chapter with solved exercises needs about 3 pages
     tests = 0 if len(units) <= 3 else 1 if len(units) <= 6 else min(5, -(-len(units) // 5))
     cheat = 2 if content < 15 else 4 if content < 40 else 6
     exam = 3 if content < 15 else 5 if content < 40 else 7
@@ -440,157 +496,153 @@ def suggest_budget(index: dict) -> str:
             f"{tests} test(s), exam {exam}; {len(units)} source files, ~{tokens:,} text tokens).")
 
 
+OMML = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
+ACCENTS = {"\u0302": "hat", "\u0303": "tilde", "\u0304": "bar", "\u0305": "bar", "\u203e": "bar", "\u00af": "bar", "\u20d7": "vec",
+           "\u0307": "dot", "\u0308": "ddot", "\u02c6": "hat", "^": "hat", "~": "tilde", "\u02dc": "tilde"}
+NARY = {"\u2211": r"\sum", "\u220f": r"\prod", "\u222b": r"\int", "\u222c": r"\iint"}
+TEX_CHARS = {"\u00d7": r"\times ", "\u00b7": r"\cdot ", "\u22c5": r"\cdot ", "\u2212": "-", "\u00f7": r"\div ", "\u2264": r"\le ", "\u2265": r"\ge ",
+             "\u2260": r"\ne ", "\u2248": r"\approx ", "\u221e": r"\infty ", "\u2192": r"\to ", "\u2217": "*", "\u21d4": r"\Leftrightarrow ", "\u21d2": r"\Rightarrow ", "\u00b1": r"\pm ",
+             "\u2206": r"\Delta ", "\u0394": r"\Delta ", "\u03b1": r"\alpha ", "\u03b2": r"\beta ", "\u03b3": r"\gamma ", "\u03b4": r"\delta ",
+             "\u03b5": r"\varepsilon ", "\u03bb": r"\lambda ", "\u03bc": r"\mu ", "\u03c0": r"\pi ", "\u03c1": r"\rho ", "\u03c3": r"\sigma ",
+             "\u03a3": r"\Sigma ", "\u03c4": r"\tau ", "\u03c6": r"\varphi ", "\u03d5": r"\phi ", "\u03a6": r"\Phi ", "\u03b8": r"\theta ",
+             "\u03c9": r"\omega ", "\u03a9": r"\Omega ", "\u03c7": r"\chi ", "\u2202": r"\partial ", "\u2208": r"\in ", "%": r"\%", "&": r"\&", "#": r"\#", "$": r"\$", "_": r"\_"}
+
+
+def omml_tex(el) -> str:
+    """LaTeX for one Word/PowerPoint equation (Office Math XML). Unknown parts keep their text."""
+    def part(node, name):
+        child = node.find(OMML + name)
+        return "".join(omml_tex(c) for c in child).strip() if child is not None else ""
+
+    def prop(node, props, name, default=""):
+        p = node.find(f"{OMML}{props}/{OMML}{name}")
+        return default if p is None else p.get(OMML + "val", "")
+    tag = el.tag[len(OMML):] if el.tag.startswith(OMML) else ""
+    if tag == "t":
+        return "".join(TEX_CHARS.get(c, c) for c in unicodedata.normalize("NFKC", el.text or "") )
+    if tag == "f":
+        num, den = part(el, "num"), part(el, "den")
+        return f"{num}/{den}" if prop(el, "fPr", "type") in ("lin", "skw") else rf"\frac{{{num}}}{{{den}}}"
+    if tag == "sSup":
+        return f"{{{part(el, 'e')}}}^{{{part(el, 'sup')}}}"
+    if tag == "sSub":
+        return f"{{{part(el, 'e')}}}_{{{part(el, 'sub')}}}"
+    if tag == "sSubSup":
+        return f"{{{part(el, 'e')}}}_{{{part(el, 'sub')}}}^{{{part(el, 'sup')}}}"
+    if tag == "sPre":
+        return f"{{}}_{{{part(el, 'sub')}}}^{{{part(el, 'sup')}}}{{{part(el, 'e')}}}"
+    if tag == "rad":
+        deg = part(el, "deg")
+        return rf"\sqrt[{deg}]{{{part(el, 'e')}}}" if deg else rf"\sqrt{{{part(el, 'e')}}}"
+    if tag == "nary":
+        sub, sup = part(el, "sub"), part(el, "sup")
+        return (NARY.get(prop(el, "naryPr", "chr", "\u222b"), r"\sum") + (f"_{{{sub}}}" if sub else "") + (f"^{{{sup}}}" if sup else "")
+                + " " + part(el, "e"))
+    if tag == "d":
+        esc = {"{": r"\{", "}": r"\}", "": ".", "|": "|"}
+        beg, end = prop(el, "dPr", "begChr", "("), prop(el, "dPr", "endChr", ")")
+        inner = (prop(el, "dPr", "sepChr", "|") or "").join("".join(omml_tex(c) for c in e).strip() for e in el.findall(OMML + "e"))
+        return rf"\left{esc.get(beg, beg)}{inner}\right{esc.get(end, end)}"
+    if tag == "func":
+        name = part(el, "fName")
+        return (rf"\{name}" if name in ("ln", "log", "exp", "min", "max", "sin", "cos", "lim") else name) + " " + part(el, "e")
+    if tag in ("limLow", "limUpp"):
+        return f"{part(el, 'e')}{'_' if tag == 'limLow' else '^'}{{{part(el, 'lim')}}}"
+    if tag == "acc":
+        return rf"\{ACCENTS.get(prop(el, 'accPr', 'chr', chr(0x302)), 'hat')}{{{part(el, 'e')}}}"
+    if tag == "bar":
+        return rf"\{'underline' if prop(el, 'barPr', 'pos') == 'bot' else 'overline'}{{{part(el, 'e')}}}"
+    if tag in ("m", "eqArr"):
+        rows = el.findall(OMML + "mr") if tag == "m" else [el]
+        if tag == "m":
+            body = r" \\ ".join(" & ".join("".join(omml_tex(c) for c in e).strip() for e in row.findall(OMML + "e")) for row in rows)
+        else:
+            body = r" \\ ".join("".join(omml_tex(c) for c in e).strip() for e in el.findall(OMML + "e"))
+        return rf"\begin{{matrix}}{body}\end{{matrix}}"
+    if tag.endswith("Pr"):
+        return ""
+    if el.tag.endswith("}br"):      # two equations on two lines of one block
+        return r"\quad "
+    return "".join(omml_tex(c) for c in el)
+
+
+def office_text(par, ns: str) -> str:
+    """Text of one paragraph with its equations as $LaTeX$."""
+    out = []
+
+    def walk(el):
+        if el.tag == OMML + "oMath":
+            tex = re.sub(r"\s+", " ", omml_tex(el)).strip()
+            if tex:
+                out.append(f"${tex}$")
+        elif el.tag == ns + "t":
+            out.append(el.text or "")
+        elif el.tag in (ns + "tab", ns + "br"):
+            out.append(" ")
+        elif not el.tag.endswith("}Fallback") and not el.tag.endswith("}txbxContent"):      # Fallback: the same content once more, as a picture
+            for c in el:
+                walk(c)
+    for c in par:
+        walk(c)
+    return "".join(out).strip()
+
+
+def office_blocks(root, ns: str) -> list:
+    """Paragraphs and tables of a Word body or a slide, in order; a table row is one line "a | b"."""
+    out = []
+
+    def walk(el):
+        if el.tag == ns + "p":
+            txt = office_text(el, ns)
+            if txt:
+                out.append(txt)
+            for box in el.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}txbxContent"):
+                if not any(box in f.iter() for f in el.iter("{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback")):
+                    walk(box)
+        elif el.tag == ns + "tr":
+            cells = [" ".join(office_text(p, ns) for p in tc.iter(ns + "p")).strip() for tc in el.iter(ns + "tc")]
+            if any(cells):
+                out.append(" | ".join(cells))
+        elif not el.tag.endswith("}Fallback"):
+            for c in el:
+                walk(c)
+    walk(root)
+    return out
+
+
 def extract_pptx_pages(path: Path):
-    """Extract slide-numbered text from a .pptx file using stdlib zipfile + ElementTree."""
+    """Slide-numbered text of a .pptx file, equations included, in the order in which the slides are shown."""
     import zipfile
     import xml.etree.ElementTree as ET
-    ns_a = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
     pages = []
     with zipfile.ZipFile(str(path), "r") as zf:
-        slides = []
-        for name in zf.namelist():
-            m = re.match(r"^ppt/slides/slide(\d+)\.xml$", name)
-            if m:
-                slides.append((int(m.group(1)), name))
-        for num, name in sorted(slides):
-            root = ET.fromstring(zf.read(name))
-            paras = []
-            for p in root.iter(ns_a + "p"):
-                txt = "".join(t.text or "" for t in p.iter(ns_a + "t")).strip()
-                if txt:
-                    paras.append(txt)
-            pages.append((num, "\n".join(paras).strip()))
+        names = sorted((n for n in zf.namelist() if re.match(r"^ppt/slides/slide\d+\.xml$", n)), key=lambda n: int(re.search(r"\d+", n).group()))
+        try:
+            rels = {x.get("Id"): "ppt/" + x.get("Target", "").replace("/ppt/", "") for x in ET.fromstring(zf.read("ppt/_rels/presentation.xml.rels"))}
+            rid = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+            shown = [rels.get(x.get(rid)) for x in ET.fromstring(zf.read("ppt/presentation.xml")).iter("{http://schemas.openxmlformats.org/presentationml/2006/main}sldId")]
+            if shown and set(shown) <= set(names):
+                names = shown
+        except (KeyError, ET.ParseError):
+            pass
+        for num, name in enumerate(names, 1):
+            pages.append((num, "\n".join(office_blocks(ET.fromstring(zf.read(name)), "{http://schemas.openxmlformats.org/drawingml/2006/main}"))))
     return pages
 
 
 def extract_docx_text(path: Path) -> str:
-    """Extract paragraph text from a .docx file using stdlib zipfile + ElementTree."""
+    """Text of a .docx file, tables and equations included."""
     import zipfile
     import xml.etree.ElementTree as ET
-    ns_w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
     with zipfile.ZipFile(str(path), "r") as zf:
         root = ET.fromstring(zf.read("word/document.xml"))
-    paras = []
-    for p in root.iter(ns_w + "p"):
-        txt = "".join(t.text or "" for t in p.iter(ns_w + "t")).strip()
-        if txt:
-            paras.append(txt)
-    return "\n\n".join(paras)
+    return "\n\n".join(office_blocks(root, "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"))
 
 
-def _excel_col_letter(idx: int) -> str:
-    """Convert 1-based column index to Excel column letters (1 -> A, 27 -> AA)."""
-    out = []
-    n = idx
-    while n > 0:
-        n, rem = divmod(n - 1, 26)
-        out.append(chr(65 + rem))
-    return "".join(reversed(out))
-
-
-def _fmt_excel_cell(v) -> str:
-    if v is None:
-        return ""
-    if isinstance(v, bool):
-        return "TRUE" if v else "FALSE"
-    if isinstance(v, float):
-        if abs(v) < 1e12 and abs(v - round(v)) < 1e-9:
-            return str(int(round(v)))
-        return f"{v:.6g}"
-    s = str(v).replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
-    s = re.sub(r"\s+", " ", s).strip()
-    return s.replace("|", "\\|")
-
-
-def _sheet_rows_to_md(rows, formulas=None) -> str:
-    """Render non-empty Excel sheet rows as a Markdown table with optional formula summary."""
-    non_empty = []
-    max_col = 0
-    for rnum, vals in rows:
-        # Trim trailing empty strings
-        end = len(vals)
-        while end > 0 and vals[end - 1] == "":
-            end -= 1
-        if end == 0:
-            continue
-        non_empty.append((rnum, vals[:end]))
-        if end > max_col:
-            max_col = end
-    if not non_empty or max_col == 0:
-        return "*(empty sheet)*"
-    headers = ["Row"] + [_excel_col_letter(c) for c in range(1, max_col + 1)]
-    lines = [
-        "| " + " | ".join(headers) + " |",
-        "| " + " | ".join(["---"] * len(headers)) + " |",
-    ]
-    for rnum, vals in non_empty:
-        padded = vals + [""] * (max_col - len(vals))
-        lines.append("| " + str(rnum) + " | " + " | ".join(padded) + " |")
-    if formulas:
-        lines.append("")
-        lines.append("**Key formulas:**")
-        shown = formulas[:80]
-        lines.append(", ".join(f"`{coord}`: `{fml}`" for coord, fml in shown))
-        if len(formulas) > 80:
-            lines.append(f"*(+{len(formulas) - 80} more)*")
-    return "\n".join(lines)
-
-
-def extract_excel_sheets(path: Path):
-    """Extract sheets from .xlsx (openpyxl) or .xls (xlrd) into [(idx, name, md), ...].
-    Returns None if the required optional package is not installed."""
-    suffix = path.suffix.lower()
-    if suffix == ".xlsx":
-        try:
-            import openpyxl
-        except ImportError:
-            return None
-        wb_val = openpyxl.load_workbook(str(path), data_only=True, read_only=True)
-        wb_fml = openpyxl.load_workbook(str(path), data_only=False, read_only=True)
-        try:
-            out = []
-            for idx, sname in enumerate(wb_val.sheetnames, 1):
-                ws_val = wb_val[sname]
-                ws_fml = wb_fml[sname] if sname in wb_fml.sheetnames else None
-                rows = []
-                for rnum, row in enumerate(ws_val.iter_rows(values_only=True), 1):
-                    rows.append((rnum, [_fmt_excel_cell(v) for v in row]))
-                formulas = []
-                if ws_fml is not None:
-                    for rnum, row in enumerate(ws_fml.iter_rows(values_only=True), 1):
-                        for cnum, v in enumerate(row, 1):
-                            if isinstance(v, str) and v.startswith("="):
-                                formulas.append((f"{_excel_col_letter(cnum)}{rnum}", v.replace("\n", " ").strip()))
-                out.append((idx, sname, _sheet_rows_to_md(rows, formulas)))
-            return out
-        finally:
-            wb_val.close()
-            wb_fml.close()
-    if suffix == ".xls":
-        try:
-            import xlrd
-        except ImportError:
-            return None
-        wb = xlrd.open_workbook(str(path))
-        out = []
-        for idx, sh in enumerate(wb.sheets(), 1):
-            rows = []
-            for r in range(sh.nrows):
-                vals = []
-                for c in range(sh.ncols):
-                    cell = sh.cell(r, c)
-                    if cell.ctype == xlrd.XL_CELL_EMPTY:
-                        vals.append("")
-                    elif cell.ctype == xlrd.XL_CELL_BOOLEAN:
-                        vals.append("TRUE" if cell.value else "FALSE")
-                    elif cell.ctype == xlrd.XL_CELL_ERROR:
-                        vals.append("#ERR")
-                    else:
-                        vals.append(_fmt_excel_cell(cell.value))
-                rows.append((r + 1, vals))
-            out.append((idx, sh.name, _sheet_rows_to_md(rows)))
-        return out
-    return None
+def docx_pictures(path: Path) -> int:
+    import zipfile
+    with zipfile.ZipFile(str(path), "r") as zf:
+        return sum(1 for n in zf.namelist() if re.match(r"^word/media/.+\.(png|jpe?g|gif|bmp|tiff?|emf|wmf)$", n, re.I))
 
 
 def cmd_extract(course_dir: Path) -> int:
@@ -697,7 +749,12 @@ def cmd_extract(course_dir: Path) -> int:
                 except Exception as e:
                     rows.append((rel, "-", "-", "-", f"unreadable: {e.__class__.__name__}"))
                     continue
-                text = f"# {rel}\n\n{body_txt}\n"
+                note = ("> Text extracted from the Word file by guide.py. It has no fixed page numbers: cite the heading, exercise or "
+                        "table, e.g. `" + rel + ", Exercise 2`.")
+                pics = docx_pictures(src)
+                if pics:
+                    note += f"\n> The file also holds {pics} picture(s) that are not in this text: open it if something is missing."
+                text = f"# {rel}\n\n{note}\n\n{body_txt}\n"
                 target.write_text(text, encoding="utf-8")
                 entry = {"mtime": src.stat().st_mtime, "pages": None, "chars": len(text),
                          "tokens": est_tokens(len(text)), "cache": target.name, "v": CLEAN_VERSION}
@@ -986,7 +1043,7 @@ def course_state(progress: dict, course: str):
 def load_sqlite_state(course_names):
     """Read live course progress directly from the desktop app's SQLite database."""
     if not DB_PATH.is_file():
-        return None, None
+        return None, None, 0
     import sqlite3
     try:
         conn = sqlite3.connect(str(DB_PATH))
@@ -994,37 +1051,44 @@ def load_sqlite_state(course_names):
             for name in course_names:
                 if not name:
                     continue
-                row = conn.execute("SELECT state_json FROM course_state WHERE course = ?", (name,)).fetchone()
+                row = conn.execute("SELECT state_json, updated_at FROM course_state WHERE course = ?", (name,)).fetchone()
                 if row and row[0]:
                     data = json.loads(row[0])
                     if isinstance(data, dict):
-                        return data, name
+                        return data, name, datetime.datetime.fromisoformat(row[1]).timestamp()
         finally:
             conn.close()
     except Exception:
-        return None, None
-    return None, None
+        return None, None, 0
+    return None, None, 0
 
 
 def cmd_weak(course_dir: Path, extra=()) -> int:
-    data = course_app_data(course_dir)
+    try:
+        data = course_app_data(course_dir)
+    except ValueError as e:
+        print(f"ERROR   {e}")
+        return 1
     course = data["course"]
     gdir = guide_dir(course_dir)
-    st = None
-    if not extra:
-        st, matched = load_sqlite_state((course, course_dir.name))
-        if st is not None:
-            print(f"Loaded live progress for {matched} from {DB_PATH.relative_to(WORKSPACE)}.")
-    if st is None:
-        pfile = find_progress(course_dir, extra, course=course)
-        if not pfile or not pfile.exists():
-            print("No progress found. Practice in Study Hub.exe (saves automatically to SQLite),")
-            print(f"or export progress JSON in Settings -> Export progress into {gdir / 'progress'} and run this again.")
-            return 1
-        st = course_state(load_json(pfile) or {}, course)
-        if not st:
+    st, _, when = load_sqlite_state((course, course_dir.name)) if not extra else (None, None, 0)
+    origin = "Study Hub (its saved progress)"
+    pfile = find_progress(course_dir, extra, course=course)
+    if pfile and pfile.exists() and (st is None or pfile.stat().st_mtime > when):     # the newer of the two
+        try:
+            exported = course_state(load_json(pfile) or {}, course)
+        except (json.JSONDecodeError, UnicodeDecodeError, AttributeError):
+            exported = None
+        if exported:
+            st, when, origin = exported, pfile.stat().st_mtime, pfile.name
+        elif st is None:
             print(f"{pfile.name} has no progress for {course}.")
             return 1
+    if not st:
+        print("No progress found. Practice in Study Hub.exe (it saves automatically),")
+        print(f"or export the progress (Settings -> Export progress) into {gdir / 'progress'} and run this again.")
+        return 1
+    print(f"Using the progress for {course} from {origin}.")
     items = {q["id"]: q for q in data["items"]}
     formulas = {f["id"]: f for f in data["formulas"]}
     units = {u["id"]: u for u in data["units"]}
@@ -1066,7 +1130,7 @@ def cmd_weak(course_dir: Path, extra=()) -> int:
                                                        + (1 - kv[1]["ok"] / kv[1]["seen"] if kv[1]["seen"] else 0) * 3))
     focus = [u for u, v in scored if v["wrong"] or v["cards"] or v["formulas"]][:5]
     L = [f"# Weak points · {course}", "",
-         f"> From `{pfile.name}` ({datetime.date.fromtimestamp(pfile.stat().st_mtime).isoformat()}). Written by guide.py weak.", "",
+         f"> From {origin} ({datetime.date.fromtimestamp(when).isoformat()}). Written by guide.py weak.", "",
          "## Chapters", "", "| Chapter | Test accuracy | Answers | Shaky MCQs | Forgotten cards | Weak formulas |",
          "|---|---|---|---|---|---|"]
     for u, v in scored:
@@ -1131,7 +1195,7 @@ def cmd_review_pdf(course_dir: Path, extra=()) -> int:
         return 1
     r = reviews[-1]
     course = plan.get("course", course_dir.name)
-    return cmd_pdf(course_dir, md_path=r, out=gdir / f"{course} - Review {r.stem}.pdf", title=f"{course} - Review {r.stem}", mode="review")
+    return cmd_pdf(course_dir, md_path=r, out=gdir / f"{file_title(course)} - Review {r.stem}.pdf", title=f"{course} - Review {r.stem}", mode="review")
 
 
 # ---------- hub: one app for every course ----------
@@ -1231,21 +1295,36 @@ def ensure_desktop_app() -> Path | None:
     return DESKTOP_EXE if DESKTOP_EXE.is_file() else None
 
 
+def built_app_data(course_dir: Path):
+    """The course's data as it was when its app was last built, or None."""
+    m = re.match(r"window\.APP_DATA = (.*);\s*$", read_text(guide_dir(course_dir) / "app" / "data.js"), re.S)
+    try:
+        return json.loads(m.group(1)) if m else None
+    except json.JSONDecodeError:
+        return None
+
+
 def write_hub_bundle() -> list:
     courses = []
     for d in course_dirs():
         try:
             courses.append(course_app_data(d))
-        except SystemExit:
-            continue
+        except (SystemExit, Exception) as e:
+            old = built_app_data(d)
+            print(f"WARNING {d.name}: {e}. " + ("The Study Hub keeps its last built version." if old else "Left out of the Study Hub."))
+            if old:
+                courses.append(old)
     if not courses:
         return []
-    sched = load_json(WORKSPACE / "planner" / "study-plan.json") or {}
+    try:
+        sched = load_json(WORKSPACE / "planner" / "study-plan.json") or {}
+    except json.JSONDecodeError:
+        sched = {}
     data = {"hub": True, "generated": datetime.date.today().isoformat(), "courses": courses, "schedule": sched.get("days", {})}
     hub = WORKSPACE / "_hub"
     copy_assets(hub)
     copy_app_shell(hub)
-    (hub / "data.js").write_text("window.APP_DATA = " + script_json(data) + ";\n", encoding="utf-8")
+    write_whole(hub / "data.js", "window.APP_DATA = " + script_json(data) + ";\n")
     return courses
 
 
@@ -1322,169 +1401,246 @@ def ics_fold(line: str) -> str:
     return "\r\n".join(out)
 
 
+def read_date(text) -> datetime.date:
+    """2027-01-25, or the way it is written in Romania: 25.01.2027, 25/01/2027."""
+    t = str(text or "").strip()
+    m = re.fullmatch(r"(\d{1,2})[./-](\d{1,2})[./-](\d{4})", t)
+    try:
+        return datetime.date(int(m.group(3)), int(m.group(2)), int(m.group(1))) if m else datetime.date.fromisoformat(t)
+    except ValueError:
+        raise ValueError(f"'{t}' is not a date. Write it as 2027-01-25") from None
+
+
+def read_time(text) -> datetime.time:
+    m = re.fullmatch(r"\s*(\d{1,2})(?:[:.](\d{2}))?\s*", str(text))
+    if not m or int(m.group(1)) > 23 or int(m.group(2) or 0) > 59:
+        raise ValueError(f"'{text}' is not a time. Write it as 09:00")
+    return datetime.time(int(m.group(1)), int(m.group(2) or 0))
+
+
+DAY_END = 23 * 60            # nothing is planned after 23:00
+BREAK = 10                   # minutes between two blocks
+BEFORE_EXAM, AFTER_EXAM = 120, 60        # minutes kept free around an exam
+
+
 def cmd_schedule(_course_dir=None, extra=()) -> int:
     cfg_path = WORKSPACE / "planner" / "exams.json"
-    cfg = load_json(cfg_path) if cfg_path.exists() else None
+    try:
+        cfg = load_json(cfg_path)
+    except json.JSONDecodeError as e:
+        print(f"{cfg_path} is not valid JSON: {e}")
+        return 1
     if not cfg or not cfg.get("exams"):
         print(f"Fill in {cfg_path} first (copy planner/exams.example.json). Run /study-schedule to do it with the agent.")
         return 1
-    D = datetime.date
-    TD = datetime.timedelta
-    start = D.fromisoformat(cfg.get("start") or D.today().isoformat())
+    try:
+        return build_schedule(cfg)
+    except (ValueError, KeyError, TypeError) as e:
+        print(f"ERROR   planner/exams.json: {'missing ' + str(e) if isinstance(e, KeyError) else e}")
+        return 1
+
+
+def build_schedule(cfg: dict) -> int:
+    D, TD = datetime.date, datetime.timedelta
+    start = max(read_date(cfg["start"]) if cfg.get("start") else D.today(), D.today())
     mpp = float(cfg.get("minutes_per_page", 12))
     review = int(cfg.get("review_minutes", 30))
     daily = int(cfg.get("daily_minutes", 180))
-    per_wd = cfg.get("weekday_minutes", {})
-    off = set(cfg.get("days_off", []))
-    done = cfg.get("completed", {})
-    hh, mm = [int(x) for x in str(cfg.get("study_start_time", "10:00")).split(":")]
+    per_wd = cfg.get("weekday_minutes") or {}
+    off = {read_date(d) for d in cfg.get("days_off") or []}
+    done = cfg.get("completed") or {}
+    t = read_time(cfg.get("study_start_time", "10:00"))
+    day_start = t.hour * 60 + t.minute
     warnings, courses = [], []
+    folders = {}
+    for d in course_dirs():
+        try:
+            folders[load_json(d / "_guide" / "plan.json").get("course", d.name)] = d
+        except (json.JSONDecodeError, AttributeError):
+            pass
+        folders[d.name] = d
     for e in cfg["exams"]:
-        exam_day = D.fromisoformat(e["date"])
-        if exam_day <= start:
+        name, exam_day = e["course"], read_date(e["date"])
+        if exam_day < start:
+            warnings.append(f"{name}: the exam on {exam_day} has passed, so it is not planned.")
             continue
-        plan = load_json(WORKSPACE / "Courses" / e["course"] / "_guide" / "plan.json")
-        tasks = []
-        fmt = (plan or {}).get("exam_format") or {}
+        folder = folders.get(name)
+        plan = load_json(folder / "_guide" / "plan.json") if folder else None
         if not plan:
-            warnings.append(f"{e['course']}: no plan.json yet, so only the mock exam and final review are scheduled. Run /study-plan first.")
+            warnings.append(f"{name}: no plan in Courses/{name} yet, so only the mock exam and final review are scheduled. "
+                            "Check the name, or run /study-plan first.")
+        finished = set(done.get(name, [])) | set(done.get(folder.name, []) if folder else [])
+        tasks = []
         for it in (plan or {}).get("items", []):
-            if it["id"] in done.get(e["course"], []):
+            if it["id"] in finished:
                 continue
-            k = it["kind"]
-            if k in ("course", "seminar"):
-                tasks.append({"id": it["id"], "kind": "chapter", "mins": max(20, round(float(it.get("pages", 3)) * mpp)),
-                              "label": f"{it['id']} {it.get('title', '')}: read the chapter, redo the solved exercises, then try the exercises",
-                              "deadline": exam_day - TD(days=4), "earliest": start})
-            elif k == "test":
-                tasks.append({"id": it["id"], "kind": "test", "mins": 45,
-                              "label": f"{it['id']} checkpoint test: formula sheet first, then the test closed-book, then mark it",
-                              "deadline": exam_day - TD(days=4), "earliest": start})
-        dur = int(fmt.get("duration_min") or 120)
-        tasks.append({"id": "MOCK", "kind": "mock", "mins": dur + 30,
-                      "label": f"Timed mock exam ({dur} min) in the app's Mock exam tab, then mark it with the scheme",
-                      "deadline": exam_day - TD(days=2), "earliest": exam_day - TD(days=6)})
-        tasks.append({"id": "FINAL", "kind": "final", "mins": 90,
-                      "label": "Final review: formula sheet, weak points (app Today tab), early night",
-                      "deadline": exam_day - TD(days=1), "earliest": exam_day - TD(days=1)})
-        courses.append({"name": e["course"], "exam": exam_day, "time": e.get("time"), "tasks": tasks,
-                        "duration": dur, "late": 0})
+            if it["kind"] in ("course", "seminar"):
+                tasks.append({"id": it["id"], "mins": max(20, round(float(it.get("pages", 3)) * mpp)),
+                              "label": f"{it['id']} {it.get('title', '')}: read the chapter, redo the solved exercises, then try the exercises"})
+            elif it["kind"] == "test":
+                tasks.append({"id": it["id"], "mins": 45,
+                              "label": f"{it['id']} checkpoint test: formula sheet first, then the test closed-book, then mark it"})
+        dur = int(((plan or {}).get("exam_format") or {}).get("duration_min") or 120)
+        if e.get("time"):
+            at = read_time(e["time"])
+        else:
+            at = datetime.time(9, 0)
+            warnings.append(f"{name}: no exam time given, 09:00 is assumed.")
+        courses.append({"name": name, "exam": exam_day, "at": at.hour * 60 + at.minute, "tasks": tasks, "duration": dur, "late": 0})
     if not courses:
-        print("All exams are before the start date.")
+        print("There is no exam on or after the start date.")
         return 1
-    days, last = {}, max(c["exam"] for c in courses)
-    day = start
-    while day <= last:
-        iso = day.isoformat()
-        exam_blocks = [
-            {"course": c["name"], "label": f"EXAM {c['name']}", "mins": c["duration"], "exam": True, "time": c.get("time")}
-            for c in courses if c["exam"] == day
-        ]
-        if iso in off:
-            if exam_blocks:
-                for b in exam_blocks:
-                    eh, em = [int(x) for x in str(b.get("time") or "09:00").split(":")]
-                    b["start"] = datetime.datetime.combine(day, datetime.time(eh, em)).strftime("%H:%M")
-                    b["end"] = (datetime.datetime.combine(day, datetime.time(eh, em)) + TD(minutes=b["mins"])).strftime("%H:%M")
-                days[iso] = exam_blocks
-            day += TD(days=1)
-            continue
-        cap = int(per_wd.get(WEEKDAYS[day.weekday()], daily))
-        active = [c for c in courses if c["exam"] > day]
-        blocks = []
-        left = cap
-        if active and cap >= review + 20:
-            blocks.append({"course": "ALL", "label": "Daily review in the Study Hub: due cards + a short mixed test", "mins": review})
-            left -= review
+    courses.sort(key=lambda c: (c["exam"], c["at"]))
+
+    # Free time of each day, in minutes from midnight, with the exams cut out
+    n_days = (courses[-1]["exam"] - start).days + 1
+    cap, free, blocks = {}, {}, {}
+    for day in (start + TD(days=n) for n in range(n_days)):
+        slots = [(day_start, DAY_END)]
+        for c in courses:
+            if c["exam"] == day:
+                a, b = c["at"] - BEFORE_EXAM, c["at"] + c["duration"] + AFTER_EXAM
+                slots = [x for lo, hi in slots for x in ((lo, min(hi, a)), (max(lo, b), hi)) if x[1] - x[0] >= 20]
+        minutes = 0 if day in off else int(per_wd.get(WEEKDAYS[day.weekday()], daily))
+        cap[day], free[day], blocks[day] = min(minutes, sum(hi - lo for lo, hi in slots)), slots, []
+
+    def left(day) -> int:
+        """Minutes that can still be planned on this day."""
+        return min(cap[day], sum(hi - lo for lo, hi in free[day]))
+
+    def place(day, minutes, whole=False) -> tuple:
+        """Take up to `minutes` from the day's free time: (start, length), or None. whole: in one piece or not at all."""
+        for n, (lo, hi) in enumerate(free[day]):
+            take = min(minutes, hi - lo)
+            if take < (minutes if whole else min(minutes, 20)):
+                continue
+            free[day][n:n + 1] = [(lo + take + BREAK, hi)] if hi - lo - take - BREAK >= 20 else []
+            cap[day] -= take
+            return lo, take
+        return None
+
+    def add(day, spot, course, label, **more):
+        blocks[day].append({"course": course, "label": label, "mins": spot[1], "at": spot[0], **more})
+
+    # The mock exam and the final review come first: they are never squeezed out by chapters
+    for c in courses:
+        before = [d for d in sorted(cap, reverse=True) if d < c["exam"] and cap[d] >= 20]
+        c["reserved"] = []
+        if before:
+            c["reserved"].append((before[0], "FINAL", min(90, cap[before[0]]),
+                                  "Final review: formula sheet, exam traps, weak points (the app's Dashboard shows them), early night"))
+        else:
+            warnings.append(f"{c['name']}: no study day left before the exam, so there is no final review.")
+        need = c["duration"] + 30
+        rest = [d for d in before[1:] if (c["exam"] - d).days <= 7] or before[1:]
+        taken = {d for x in courses if x is not c for d, i, *_ in x.get("reserved", []) if i == "MOCK"}
+        rest = [d for d in rest if any(hi - lo >= need for lo, hi in free[d])]
+        fits = [d for d in rest if d not in taken and cap[d] >= need] or [d for d in rest if d not in taken]
+        if fits:
+            day = fits[0] if cap[fits[0]] >= need else max(fits, key=lambda d: cap[d])
+            if cap[day] < need:
+                warnings.append(f"{c['name']}: the mock exam needs {need} min in one go, more than you planned for {day}.")
+                cap[day] = need
+            c["reserved"].append((day, "MOCK", need,
+                                  f"Timed mock exam ({c['duration']} min): in the app, Timed Tests -> written exam, then mark it with the scheme"))
+        elif before:
+            warnings.append(f"{c['name']}: no day before the exam has {need} free minutes in one piece, so there is no mock exam.")
+    for day in sorted(cap):
+        fixed = sorted((x for c in courses for x in [(i != "MOCK", c["name"], i, m, label) for d, i, m, label in c["reserved"] if d == day]))
+        held = sum(x[3] for x in fixed)
+        if left(day) - held >= review + (BREAK if held else 0) and cap[day] >= review + 20 and any(c["exam"] >= day for c in courses):
+            spot = place(day, review)
+            if spot:
+                add(day, spot, "ALL", "Daily review in the Study Hub: due cards + a short mixed test")
+        for final, name, tid, mins, label in fixed:
+            if final:
+                continue
+            spot = place(day, mins, whole=True)
+            if spot:
+                add(day, spot, name, label, id=tid)
+            else:
+                warnings.append(f"{name}: no free {mins} min in one piece on {day} for the mock exam.")
+        held = sum(x[3] for x in fixed if x[0])
         used = {}
-        while left >= 20:
+        while left(day) - held - (BREAK if held else 0) >= 20:
             best, best_score = None, 0
-            for c in active:
+            for c in courses:
                 pending = [t for t in c["tasks"] if t["mins"] > 0]
-                if not pending or day < pending[0]["earliest"]:
+                if not pending or c["exam"] <= day:
                     continue
-                work = sum(t["mins"] for t in pending if t["kind"] != "final")
                 room = max(1, (c["exam"] - day).days - 1)
-                score = (work / room + 1) / (1 + used.get(c["name"], 0))
+                score = (sum(t["mins"] for t in pending) / room + 1) / (1 + used.get(c["name"], 0))
                 if score > best_score:
                     best, best_score = c, score
             if not best:
                 break
-            t = next(t for t in best["tasks"] if t["mins"] > 0)
-            if t["mins"] > left and left < 25:
+            task = next(t for t in best["tasks"] if t["mins"] > 0)
+            spot = place(day, min(task["mins"], left(day) - held - (BREAK if held else 0)))
+            if not spot:
                 break
-            take = min(t["mins"], left)
-            part = " (continued)" if t.get("started") else ""
-            if take < t["mins"]:
-                part += " (part)"
-            blocks.append({"course": best["name"], "label": t["label"] + part, "mins": take, "id": t["id"]})
-            if day > t["deadline"]:
-                best["late"] += 1
-            t["mins"] -= take
-            t["started"] = True
-            left -= take
+            part = (" (continued)" if task.get("started") else "") + (" (part)" if spot[1] < task["mins"] else "")
+            add(day, spot, best["name"], task["label"] + part, id=task["id"])
+            best["late"] += day > best["exam"] - TD(days=4)
+            task["mins"] -= spot[1]
+            task["started"] = True
             used[best["name"]] = used.get(best["name"], 0) + 1
+        for final, name, tid, mins, label in fixed:
+            spot = place(day, mins) if final else None
+            if spot:
+                add(day, spot, name, label, id=tid)
         for c in courses:
             if c["exam"] == day:
-                blocks.append({"course": c["name"], "label": f"EXAM {c['name']}", "mins": c["duration"], "exam": True,
-                               "time": c.get("time")})
-        if blocks:
-            t0 = datetime.datetime.combine(day, datetime.time(hh, mm))
-            for b in blocks:
-                if b.get("exam"):
-                    eh, em = [int(x) for x in str(b.get("time") or "09:00").split(":")]
-                    b["start"] = datetime.datetime.combine(day, datetime.time(eh, em)).strftime("%H:%M")
-                    b["end"] = (datetime.datetime.combine(day, datetime.time(eh, em)) + TD(minutes=b["mins"])).strftime("%H:%M")
-                    continue
-                b["start"] = t0.strftime("%H:%M")
-                t0 += TD(minutes=b["mins"])
-                b["end"] = t0.strftime("%H:%M")
-                t0 += TD(minutes=10)
-            days[iso] = blocks
-        day += TD(days=1)
+                add(day, (c["at"], c["duration"]), c["name"], f"EXAM {c['name']}", exam=True)
+        blocks[day].sort(key=lambda b: b["at"])
+
+    def clock(m):
+        return f"{m // 60 % 24:02d}:{m % 60:02d}"
+    days = {}
+    for day, bs in blocks.items():
+        for b in bs:
+            at = b.pop("at")
+            b["start"], b["end"] = clock(at), clock(at + b["mins"])
+            b["_from"] = datetime.datetime.combine(day, datetime.time()) + TD(minutes=at)
+        if bs:
+            days[day.isoformat()] = bs
     for c in courses:
         short = sum(t["mins"] for t in c["tasks"] if t["mins"] > 0)
         if short:
             warnings.append(f"{c['name']}: {short / 60:.1f} h of study did not fit before the exam on {c['exam']}. "
                             "Start earlier, add minutes per day, or drop chapters you already know (\"completed\").")
         if c["late"]:
-            warnings.append(f"{c['name']}: {c['late']} block(s) land after their target date (chapters should end 4 days before the exam).")
-    pdir = WORKSPACE / "planner"
-    pdir.mkdir(exist_ok=True)
-    (pdir / "study-plan.json").write_text(json.dumps({"generated": D.today().isoformat(), "days": days},
-                                                     ensure_ascii=False, indent=1), encoding="utf-8")
-    md = ["# Study plan", "", f"> Generated {D.today().isoformat()} from planner/exams.json. Re-run `guide.py schedule` "
-          "whenever things change; it starts from the `start` date in exams.json.", ""]
-    if warnings:
-        md += ["## Warnings", ""] + [f"- {w}" for w in warnings] + [""]
-    md += ["## Exams", "", "| Course | Date | Days left (from start) |", "|---|---|---|"]
-    for c in sorted(courses, key=lambda c: c["exam"]):
-        md.append(f"| {c['name']} | {c['exam'].isoformat()} {c.get('time') or ''} | {(c['exam'] - start).days} |")
-    md.append("")
-    for iso, blocks in days.items():
-        d = D.fromisoformat(iso)
-        total = sum(b["mins"] for b in blocks if not b.get("exam"))
-        md += [f"### {WEEKDAYS[d.weekday()]} {iso} · {total} min", ""]
-        for b in blocks:
-            who = "" if b["course"] == "ALL" else f"**{b['course']}** · "
-            md.append(f"- {b['start']}-{b['end']} {who}{b['label']}" + ("" if b.get("exam") else f" ({b['mins']} min)"))
-        md.append("")
-    (pdir / "study-plan.md").write_text("\n".join(md), encoding="utf-8")
+            warnings.append(f"{c['name']}: {c['late']} block(s) land in the last 3 days before the exam, which are better kept for practice.")
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Study Guides//Planner//EN", "CALSCALE:GREGORIAN",
-           "X-WR-CALNAME:Study plan"]
+    ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Study Guides//Planner//EN", "CALSCALE:GREGORIAN", "X-WR-CALNAME:Study plan"]
     n = 0
-    for iso, blocks in days.items():
-        for b in blocks:
+    for iso, bs in days.items():
+        for b in bs:
             n += 1
-            ds = iso.replace("-", "")
+            begin = b.pop("_from")
             summary = (f"EXAM: {b['course']}" if b.get("exam")
                        else ("Study Hub review" if b["course"] == "ALL" else f"{b['course']} · {b.get('id', '')}"))
-            ics += ["BEGIN:VEVENT", f"UID:{ds}-{n}@study-guides", f"DTSTAMP:{stamp}",
-                    f"DTSTART:{ds}T{b['start'].replace(':', '')}00", f"DTEND:{ds}T{b['end'].replace(':', '')}00",
+            ics += ["BEGIN:VEVENT", f"UID:{iso.replace('-', '')}-{n}@study-guides", f"DTSTAMP:{stamp}",
+                    f"DTSTART:{begin:%Y%m%dT%H%M%S}", f"DTEND:{begin + TD(minutes=b['mins']):%Y%m%dT%H%M%S}",
                     ics_fold("SUMMARY:" + ics_escape(summary)), ics_fold("DESCRIPTION:" + ics_escape(b["label"])),
                     "END:VEVENT"]
     ics.append("END:VCALENDAR")
+    pdir = WORKSPACE / "planner"
+    pdir.mkdir(exist_ok=True)
+    write_whole(pdir / "study-plan.json", json.dumps({"generated": D.today().isoformat(), "days": days}, ensure_ascii=False, indent=1))
+    md = ["# Study plan", "", f"> Generated {D.today().isoformat()} from planner/exams.json. Run `guide.py schedule` again "
+          "whenever things change; it plans from today, or from the `start` date in exams.json if that is later.", ""]
+    if warnings:
+        md += ["## Warnings", ""] + [f"- {w}" for w in warnings] + [""]
+    md += ["## Exams", "", "| Course | Date | Days left (from start) |", "|---|---|---|"]
+    md += [f"| {c['name']} | {c['exam'].isoformat()} {clock(c['at'])} | {(c['exam'] - start).days} |" for c in courses] + [""]
+    for iso, bs in days.items():
+        total = sum(b["mins"] for b in bs if not b.get("exam"))
+        md += [f"### {WEEKDAYS[D.fromisoformat(iso).weekday()]} {iso} · {total} min", ""]
+        for b in bs:
+            who = "" if b["course"] == "ALL" else f"**{b['course']}** · "
+            md.append(f"- {b['start']}-{b['end']} {who}{b['label']}" + ("" if b.get("exam") else f" ({b['mins']} min)"))
+        md.append("")
+    write_whole(pdir / "study-plan.md", "\n".join(md))
     (pdir / "study-plan.ics").write_text("\r\n".join(ics) + "\r\n", encoding="utf-8", newline="")
     print(f"Wrote planner/study-plan.md and planner/study-plan.ics ({n} events over {len(days)} days).")
     for w in warnings:
@@ -1598,6 +1754,33 @@ def check_numeric_expr(num) -> list:
 
 # ---------- judge pass: a second model answers the questions blind ----------
 
+def questions_mark(items) -> str:
+    """Short fingerprint of the questions and their keys, to see later whether they changed after the blind check."""
+    return hashlib.sha256(json.dumps(items, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:12]
+
+
+def judged_items(items) -> list:
+    return [q for q in items if q.get("kind") == "mcq" or
+            (q.get("kind") == "formula_drill" and q.get("drill_type") == "apply" and q.get("numeric"))]
+
+
+def blind_check_state(course_dir: Path, plan, bank) -> str:
+    """One line on which finished chapters were answered blind by a second model (guide.py judge)."""
+    try:
+        log = load_json(guide_dir(course_dir) / "judge-log.json") or {}
+    except json.JSONDecodeError:
+        log = {}
+    done, stale, never = [], [], []
+    for it in plan.get("items", []):
+        qs = judged_items([q for q in bank if q.get("unit") == it.get("id")])
+        if it.get("status") != "done" or not qs:
+            continue
+        rec = log.get(it["id"])
+        (never if not rec else done if rec.get("checked") == questions_mark(qs) else stale).append(it["id"])
+    return "; ".join(f"{label}: {', '.join(ids)}" for label, ids in
+                     (("done", done), ("questions changed since", stale), ("not recorded", never)) if ids)
+
+
 def cmd_judge(course_dir: Path, extra=()) -> int:
     """guide.py judge "<course>" C03
     No answers file yet: writes _guide/_build/judge-C03.md, the chapter's mcq and apply drills
@@ -1612,8 +1795,7 @@ def cmd_judge(course_dir: Path, extra=()) -> int:
         bank_items = (load_json(bank_path) or {}).get("items", [])
     else:
         bank_items = [q for q in (load_json(gdir / "question_bank.json") or {}).get("items", []) if q.get("unit") == uid]
-    items = [q for q in bank_items if q.get("kind") == "mcq" or
-             (q.get("kind") == "formula_drill" and q.get("drill_type") == "apply" and q.get("numeric"))]
+    items = judged_items(bank_items)
     if not items:
         print(f"No mcq or apply drills in bank/{uid}.json.")
         return 1
@@ -1635,19 +1817,25 @@ def cmd_judge(course_dir: Path, extra=()) -> int:
         print(f"Wrote {sheet} ({len(items)} questions, ~{est_tokens(len(chr(10).join(L))):,} tokens). "
               f"Hand it to the question-checker subagent, then run this again.")
         return 0
-    got = load_json(ans) or {}
+    try:
+        got = load_json(ans)
+    except json.JSONDecodeError as e:
+        print(f"{ans.name} is not valid JSON: {e}. Correct it, then run this again.")
+        return 1
+    got = {k: v if isinstance(v, dict) else {"answer": v} for k, v in got.items()} if isinstance(got, dict) else {}
     problems = 0
     for q in items:
         a = got.get(q["id"]) or {}
-        given, flag = a.get("answer"), (a.get("flag") or "").strip()
+        given, flag = a.get("answer"), str(a.get("flag") or "").strip()
         if q["kind"] == "mcq":
-            idx = "ABCD".index(given.strip().upper()[0]) if isinstance(given, str) and given.strip()[:1].upper() in "ABCD" else given
+            idx = "ABCD".index(given.strip()[0].upper()) if isinstance(given, str) and re.match(r"\s*[A-Da-d]\b", given) else given
             ok = idx == q["correct"]
             want = "ABCD"[q["correct"]]
         else:
             num = q["numeric"]
             try:
-                ok = abs(float(given) - num["answer"]) <= max(num.get("tolerance", 0.01), abs(num["answer"]) * 1e-6)
+                given = float(re.sub(r"[\s,]|%$", "", given)) if isinstance(given, str) else float(given)
+                ok = abs(given - num["answer"]) <= max(num.get("tolerance", 0.01), abs(num["answer"]) * 1e-6)
             except (TypeError, ValueError):
                 ok = False
             want = num["answer"]
@@ -1656,6 +1844,14 @@ def cmd_judge(course_dir: Path, extra=()) -> int:
             print(f"CHECK   {q['id']}: key {want}, blind answer {given!r}" + (f", flagged: {flag}" if flag else ""))
     print(f"Judge {uid}: {len(items) - problems}/{len(items)} agree with the key." +
           (" Fix or rewrite every CHECK line (the key, the question or the chapter), then delete the answers file." if problems else ""))
+    log_path = gdir / "judge-log.json"
+    try:
+        log = load_json(log_path) or {}
+    except json.JSONDecodeError:
+        log = {}
+    log[uid] = {"date": datetime.date.today().isoformat(), "questions": len(items), "agreed": len(items) - problems,
+                "checked": questions_mark(items)}
+    write_whole(log_path, json.dumps(log, ensure_ascii=False, indent=1) + "\n")
     if problems == 0 and ans.exists():
         ans.unlink()
         print(f"(removed {ans.name})")
@@ -1725,7 +1921,12 @@ def exam_traps_md(course_dir: Path, plan) -> str:
             head = md[m.start():m.start() + 80].lower()
             if "check" in head:
                 continue
-            txt = " ".join(ln.lstrip("> ").strip() for ln in m.group(1).splitlines()).strip()
+            lines = []
+            for ln in m.group(1).splitlines():
+                if re.match(r"^[>\s]*\[!", ln):     # the next callout starts here
+                    break
+                lines.append(ln.lstrip("> ").strip())
+            txt = " ".join(lines).strip()
             if txt:
                 rows.append((it["id"], txt))
     fdata = load_json(gdir / "formulas.json") or {"formulas": []}
@@ -1761,7 +1962,7 @@ def exam_traps_md(course_dir: Path, plan) -> str:
             if ro else "Read this before the exam: each line is a mistake students often make.")
     cols = "| Unitate | Capcană |" if ro else "| Unit | Trap |"
     return "\n".join([f"# {title}", "", f"> {note}", "", cols, "|---|---|"] +
-                     [f"| {uid} | {txt.replace('|', '/')} |" for uid, txt in uniq]) + "\n"
+                     [f"| {f'`{uid}`' if str(uid).startswith('F-') else uid} | {_prose_table_safe(txt)} |" for uid, txt in uniq]) + "\n"
 
 
 # ---------- digest: what tests and the exam read instead of whole chapters ----------
@@ -1951,14 +2152,14 @@ def cmd_set_status(course_dir: Path, extra=()) -> int:
         if str(it.get("id", "")).upper() == uid:
             old = it.get("status", "?")
             it["status"] = new_status
-            plan_path.write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            write_whole(plan_path, json.dumps(plan, ensure_ascii=False, indent=2) + "\n")
             print(f"{uid}: {old} -> {new_status}")
             return 0
     sys.exit(f"Item '{uid}' not found in plan.json.")
 
 
 def cmd_finish(course_dir: Path, extra=()) -> int:
-    """Scoped validate + coverage + pages + mark done + commit in one call."""
+    """Scoped validate + coverage + pages + mark done + commit in one call. Refuses a missing or too long item."""
     if not extra:
         sys.exit('Usage: guide.py finish "<course>" <ID>')
     uid = extra[0].upper()
@@ -1967,17 +2168,127 @@ def cmd_finish(course_dir: Path, extra=()) -> int:
     it = next((x for x in items if str(x.get("id", "")).upper() == uid), None)
     if it is None:
         sys.exit(f"Item '{uid}' not found in plan.json.")
+    text = read_text(guide_dir(course_dir) / it.get("output", "")).strip()
+    if not text:
+        print(f"Finish aborted: {it.get('output')} does not exist or is empty. Write {uid} first.")
+        return 1
     if cmd_validate(course_dir, extra=[uid]):
         print("Finish aborted: fix validation errors first.")
         return 1
     if it.get("kind") in ("course", "seminar"):
         cmd_coverage(course_dir, extra=[uid])
-    pages_rc = cmd_pages(course_dir, extra=[uid])
+    cmd_pages(course_dir, extra=[uid])
+    pages = estimate_pages(text, plan.get("words_per_page", 450))
+    if over_budget(it, pages) and "--over" not in extra:
+        print(f"Finish aborted: {uid} is about {pages:.1f} pages, its budget is {float(it['pages']):g} (+15% at most). Cut repetition, "
+              f"never solved steps, and run finish again. If nothing can go, accept the length: finish \"{course_dir}\" {uid} --over")
+        return 1
     cmd_set_status(course_dir, extra=[uid, "done"])
     cmd_commit(course_dir, extra=[uid, "done"])
     nxt = next((x for x in items if str(x.get("id", "")).upper() != uid and x.get("status") != "done"), None)
     print(f"Next: {nxt['id']} - {nxt.get('title', '')}" if nxt else "All items done -> run guide.py export")
-    return 1 if pages_rc else 0
+    return 0
+
+
+# How a drill's text states a number. Keep in step with numbersIn, readNumber and varyPlan in _system/app/app.js.
+NUMBER = re.compile(r"(?<![\w.,\-])(\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)*)(\s?\\?%)?(?![\w]*[-_]\d)")
+NOT_DATA = re.compile(r"`F-[^`]*`|\bF-[A-Z]+\d*-\d+|\(e\.g\.[^)]*\)|\b\d+(?:[- ])(?:decimals?|decimal places|day year|day)\b|\bout of 10\b")
+
+
+def number_readings(tok: str, pct: bool) -> list:
+    t = re.sub(r"\s", "", tok)
+    vals = []
+    for text in (t.replace(",", ""), t.replace(".", "").replace(",", ".") if "," in t else t.replace(".", "")):
+        try:
+            vals.append(float(text))
+        except ValueError:
+            pass
+    return vals + ([v / 100 for v in vals] if pct else [])
+
+
+def drill_text_problem(q) -> str:
+    """The app draws new numbers for a varied drill and writes them into its text. Says why it could not, or ""."""
+    num, text = q.get("numeric") or {}, str(q.get("student_prompt") or "")
+    if not num.get("expr") or not num.get("vary") or num.get("free_text"):
+        return ""
+    hidden = NOT_DATA.sub(lambda m: re.sub(r"\d", "x", m.group()), text)
+    toks = [(m.start(1), number_readings(m.group(1), bool(m.group(2)))) for m in NUMBER.finditer(hidden)]
+    inputs = {k: v for k, v in num.get("inputs", {}).items() if isinstance(v, (int, float))}
+    hits = {k: {at for at, vals in toks if any(abs(x - v) <= max(1e-9, abs(v) * 1e-9) for x in vals)} for k, v in inputs.items()}
+    missing = [k for k in num["vary"] if not hits.get(k)]
+    for k in num["vary"]:
+        clash = [o for o in inputs if o != k and hits.get(k, set()) & hits[o]]
+        if clash:
+            return f"the text states {k} and {clash[0]} with the same number, so the app cannot tell which one to change: use different values"
+    if missing and len(toks) > len(set().union(*hits.values()) if hits else set()):
+        return (f"the text states numbers, but not {', '.join(missing)} as in numeric.inputs, so they would contradict the new ones. "
+                "Write every varied input in the text with its value")
+    return ""
+
+
+SOURCE_PAGE = re.compile(r"\b(?:slides?|pp?\.|pag\.|paginile|pagina|pages?)\s*(\d+)(?:\s*[-–]\s*(\d+))?", re.I)
+
+
+def page_problems(text: str, index: dict, sources) -> list:
+    """Cited pages that the cited file does not have. Only citations whose file is certain are judged."""
+    out = []
+    names = sorted((n for n, e in index.items() if e.get("pages")), key=len, reverse=True)
+    for line in text.splitlines():
+        here = [n for n in names if Path(n).name in line or (len(Path(n).stem) > 5 and Path(n).stem in line)]
+        here = [n for n in here if not any(n != o and Path(n).stem in Path(o).stem for o in here)]
+        if len(here) == 1:
+            last, what = index[here[0]]["pages"], Path(here[0]).name
+        elif not here and len(sources) == 1 and index.get(sources[0], {}).get("pages") and re.search(r"(Source|Surs[aă])\s*:", line):
+            last, what = index[sources[0]]["pages"], Path(sources[0]).name
+        else:
+            continue
+        for a, b in SOURCE_PAGE.findall(line.split(what)[-1]):
+            page = int(b or a)
+            if page > last:
+                out.append(f"cites page/slide {page} of {what}, which has {last}")
+    return out
+
+
+def render_problems(course_dir: Path, texts: list):
+    """Draw every formula and text with the renderer of the PDF and the app. Returns [(where, problem)], or None without a browser."""
+    browser = find_browser()
+    if not browser:
+        return None
+    build = guide_dir(course_dir) / "_build" / "check"
+    copy_assets(build)
+    shutil.copy2(SYSTEM_DIR / "lib" / "check.js", build / "assets" / "check.js")
+    page = build / "check.html"
+    page.write_text('<!DOCTYPE html><meta charset="utf-8"><script src="assets/katex/katex.min.js"></script>'
+                    '<script src="assets/marked/marked.min.js"></script><script src="assets/mdrender.js"></script>'
+                    f'<pre id="out"></pre><script>window.CHECK = {script_json(texts)};</script><script src="assets/check.js"></script>',
+                    encoding="utf-8")
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
+        args = [browser, "--headless=new", "--disable-gpu", "--no-first-run", "--disable-extensions", f"--user-data-dir={profile}",
+                "--virtual-time-budget=60000", "--dump-dom", page.resolve().as_uri()]
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            args.insert(1, "--no-sandbox")
+        try:
+            dom = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120).stdout.decode("utf-8", "replace")
+        except (subprocess.TimeoutExpired, OSError):
+            return None
+    m = re.search(r'<pre id="out">(.*?)</pre>', dom, re.S)
+    try:
+        return [tuple(x) for x in json.loads(html.unescape(m.group(1)))] if m else None
+    except json.JSONDecodeError:
+        return None
+
+
+def app_texts(where: str, obj, key: str = "") -> list:
+    """Every text of a formula or question that the app shows, as (where, "tex" or "md", text)."""
+    if isinstance(obj, str):
+        if key in ("id", "unit", "source", "formula_id", "formula_ids", "related", "drill_type", "kind", "expr", "topic") or not obj.strip():
+            return []
+        return [(where, "tex" if key in ("latex", "symbol", "part") else "md", obj)]
+    if isinstance(obj, list):
+        return [t for x in obj for t in app_texts(where, x, key)]
+    if isinstance(obj, dict):
+        return [t for k, x in obj.items() for t in app_texts(where, x, k)]
+    return []
 
 
 def cmd_validate(course_dir: Path, extra=()) -> int:
@@ -1993,6 +2304,9 @@ def cmd_validate(course_dir: Path, extra=()) -> int:
     for key in ("course", "language", "approved", "page_budget", "items"):
         if key not in plan:
             E(f"plan.json: missing '{key}'")
+    if file_title(plan.get("course", "")) != plan.get("course", ""):
+        W(f"plan.json: the course title '{plan.get('course')}' has characters that file names cannot hold; the files will be called "
+          f"'{file_title(plan.get('course', ''))}'")
     if len(ids) != len(set(ids)):
         E("plan.json: duplicate item IDs")
     for it in items:
@@ -2042,20 +2356,27 @@ def cmd_validate(course_dir: Path, extra=()) -> int:
             for key in ("name", "latex", "variables", "when_to_use", "unit", "source"):
                 if not f.get(key):
                     E(f"formulas.json {fid}: missing '{key}'")
-            if "$" in f.get("latex", ""):
+            if "$" in str(f.get("latex", "")):
                 E(f"formulas.json {fid}: latex must not contain $ signs")
-            for v in f.get("variables", []):
-                if not v.get("symbol") or not v.get("meaning"):
+            for v in f.get("variables", []) or []:
+                if not isinstance(v, dict) or not v.get("symbol") or not v.get("meaning"):
                     E(f"formulas.json {fid}: every variable needs symbol and meaning")
             if f.get("unit") and f["unit"] not in unit_ids:
                 W(f"formulas.json {fid}: unit '{f['unit']}' is not a lecture/seminar in plan")
             if not f.get("common_mistakes"):
                 W(f"formulas.json {fid}: no common_mistakes")
             mem = f.get("memory") or {}
+            if not isinstance(mem, dict):
+                E(f"formulas.json {fid}: 'memory' must be an object")
+                mem = {}
+            for key in ("derivation", "chunks"):
+                if mem.get(key) and not isinstance(mem[key], list):
+                    E(f"formulas.json {fid}: memory.{key} must be a list, one entry per step" if key == "derivation"
+                      else f"formulas.json {fid}: memory.chunks must be a list")
             n_aids = sum(1 for k in MEMORY_AIDS if mem.get(k))
             if n_aids < 3:
                 W(f"formulas.json {fid}: only {n_aids} memory aid(s); write at least 3 of {', '.join(MEMORY_AIDS)}")
-            for ch in mem.get("chunks", []) or []:
+            for ch in mem.get("chunks") if isinstance(mem.get("chunks"), list) else []:
                 if not isinstance(ch, dict) or not ch.get("part") or not ch.get("meaning"):
                     E(f"formulas.json {fid}: each memory.chunks entry needs 'part' and 'meaning'")
         for fid, f in formulas.items():
@@ -2118,10 +2439,16 @@ def cmd_validate(course_dir: Path, extra=()) -> int:
                     elif num.get("expr"):
                         for msg in check_numeric_expr(num):
                             E(f"question_bank.json {qid}: {msg}")
+                        msg = drill_text_problem(q)
+                        if msg:
+                            W(f"question_bank.json {qid}: no fresh numbers in the app: {msg}")
                 elif not q.get("expected_answer"):
                     W(f"question_bank.json {qid}: drill has no expected_answer")
             elif kind == "mcq":
-                opts = q.get("options") or []
+                opts = q.get("options") if isinstance(q.get("options"), list) else []
+                if any(not isinstance(o, str) for o in opts):
+                    E(f"question_bank.json {qid}: write every option as text, in quotes (also numbers)")
+                opts = [str(o) for o in opts]
                 if len(opts) != 4:
                     E(f"question_bank.json {qid}: mcq needs exactly 4 options")
                 elif len(set(o.strip() for o in opts)) != 4:
@@ -2131,7 +2458,7 @@ def cmd_validate(course_dir: Path, extra=()) -> int:
                 for fid in q.get("formula_ids", []) or []:
                     if fdata is not None and fid not in formulas:
                         E(f"question_bank.json {qid}: formula id {fid} not in formulas.json")
-                if len(opts) == 4 and q.get("correct") in (0, 1, 2, 3):
+                if len(opts) == 4 and q.get("correct") in (0, 1, 2, 3) and q.get("question"):
                     for msg in item_flaws(q):
                         W(f"question_bank.json {qid}: {msg}")
                     pos_by_unit.setdefault(q.get("unit"), []).append(q["correct"])
@@ -2149,6 +2476,8 @@ def cmd_validate(course_dir: Path, extra=()) -> int:
                     W(f"{it['id']}: only {c.get('mcq', 0)} mcq item(s) for the app (aim for 8-12 lecture / 10-15 seminar)")
                 if c.get("recall", 0) < 4:
                     W(f"{it['id']}: only {c.get('recall', 0)} recall card(s) for the app (aim for 8-12 lecture / 6-10 seminar)")
+                if it["kind"] == "seminar" and not c.get("formula_drill") and FORMULA_REF.search(read_text(gdir / it.get("output", ""))):
+                    W(f"{it['id']}: no formula drills, though the seminar uses formulas (drills may use the formulas of its lecture)")
                 if it["kind"] == "course" and c.get("feynman", 0) < 2:
                     W(f"{it['id']}: only {c.get('feynman', 0)} feynman item(s) (aim for 3-5)")
     for fid in formulas:
@@ -2157,6 +2486,7 @@ def cmd_validate(course_dir: Path, extra=()) -> int:
 
     # markdown units
     referenced = set()
+    index = load_json(gdir / "_text" / "index.json") or {}
     flags = 0
     for it in items:
         out = gdir / it.get("output", "")
@@ -2172,6 +2502,8 @@ def cmd_validate(course_dir: Path, extra=()) -> int:
             head = "\n".join(md.splitlines()[:6])
             if not re.search(r"(Source|Sursa|Sursă)\s*:", head):
                 W(f"{it.get('output')}: no 'Source:' line under the heading")
+            for msg in page_problems(md, index, it.get("sources") or []):
+                E(f"{it.get('output')}: {msg}")
         if md.count("$$") % 2:
             E(f"{it.get('output')}: unbalanced $$ (odd count)")
         flags += md.count("[!warning] Check")
@@ -2179,16 +2511,47 @@ def cmd_validate(course_dir: Path, extra=()) -> int:
         if fid not in referenced:
             W(f"{fid}: in formulas.json but not referenced in any unit")
 
+    sources_of = {it.get("id"): it.get("sources") or [] for it in items}
+    for name, entries in (("formulas.json", formulas.values()), ("question_bank.json", (qdata or {}).get("items", []))):
+        for x in entries:
+            for msg in page_problems(str(x.get("source") or ""), index, sources_of.get(x.get("unit"), [])):
+                W(f"{name} {x.get('id')}: {msg}")
+
+    # what the PDF and the app would show broken
+    texts = []
+    for it in items:
+        # the cheat sheet is written from formulas.json, which is checked below
+        if it.get("kind") != "cheatsheet" and it.get("output") != "cheatsheet.md" and (gdir / it.get("output", "")).is_file() \
+                and (not unit_filter or it.get("id") == unit_filter):
+            texts.append((it.get("output"), "md", read_text(gdir / it["output"])))
+    for name, entries in (("formulas.json", formulas.values()), ("question_bank.json", (qdata or {}).get("items", []))):
+        for x in entries:
+            if not unit_filter or x.get("unit") == unit_filter:
+                texts += app_texts(f"{name} {x.get('id')}", x)
+    drawn = render_problems(course_dir, texts) if texts else []
+    for where, msg in drawn or []:
+        E(f"{where}: {msg}")
+
+    def elsewhere(msg):
+        """Is the message about another chapter than the one asked for? Then it does not stop that chapter."""
+        if not unit_filter or re.search(rf"(?<![A-Za-z0-9]){re.escape(unit_filter)}(?![A-Za-z0-9])", msg):
+            return False
+        return bool(re.search(r"(?<![A-Za-z0-9])(?:[CS]\d{2}|T\d+|EXAM|CHEATSHEET)(?![A-Za-z0-9])", msg)) or None
+    other_e = [m for m in errors if elsewhere(m)]
+    errors = [m for m in errors if not elsewhere(m)]
+    other_w = [m for m in warnings if elsewhere(m) is not False]
     for msg in errors:
         print("ERROR   " + msg)
-    hidden_w = 0
     for msg in warnings:
-        if unit_filter and not re.search(rf"(?<![A-Za-z0-9]){re.escape(unit_filter)}(?![A-Za-z0-9])", msg):
-            hidden_w += 1
-            continue
-        print("WARNING " + msg)
-    if hidden_w:
-        print(f"(+{hidden_w} warning(s) in other units)")
+        if msg not in other_w:
+            print("WARNING " + msg)
+    if other_e or other_w:
+        print(f"(+{len(other_e)} error(s) and {len(other_w)} warning(s) in other units)")
+    if drawn is None:
+        print("INFO    no Edge or Chrome found: formulas were not test-drawn")
+    checked = blind_check_state(course_dir, plan, (qdata or {}).get("items", []))
+    if checked and not unit_filter:
+        print(f"INFO    blind check of the questions: {checked}")
     if flags:
         print(f"INFO    {flags} '[!warning] Check' flag(s) need the student's attention")
     print(f"Result: {len(errors)} error(s), {len(warnings)} warning(s), "
@@ -2210,19 +2573,23 @@ def cmd_pages(course_dir: Path, extra=()) -> int:
         actual = item_pages(gdir, it, wpp)
         total += actual
         budget = float(it.get("pages", 0))
-        note = "OVER by >15%: tighten" if budget and actual > 1.15 * budget else ""
+        own = estimate_pages(read_text(out), wpp)      # a test's formula sheet is generated: it does not count here
+        note = f"OVER by >15%: tighten (the text alone is {own:.1f})" if over_budget(it, own) else ""
         if not unit_filter or str(it.get("id", "")).upper() == unit_filter:
-            print(f"{it.get('id', '?'):<11}{budget:>7.0f}{actual:>8.1f}  {note}")
+            print(f"{it.get('id', '?'):<11}{budget:>7g}{actual:>8.1f}  {note}")
     if total:
-        total += COVER_PAGES
+        traps = estimate_pages(read_text(gdir / "exam-traps.md"), wpp)
+        if traps and not unit_filter:
+            print(f"{'exam traps':<11}{'':>7}{traps:>8.1f}  printed before the exam model")
+        total += COVER_PAGES + traps
     print(f"{'TOTAL':<11}{plan.get('page_budget', 0):>7}{total:>8.1f}")
     if total > HARD_LIMIT_PAGES:
-        print(f"ERROR: estimated {total:.1f} pages > {HARD_LIMIT_PAGES}. Cut before continuing.")
-        return 1
-    if total > SOFT_LIMIT_PAGES:
-        print(f"WARNING: estimated {total:.1f} pages, close to the {HARD_LIMIT_PAGES}-page limit.")
+        print(f"WARNING: about {total:.0f} pages, over the {HARD_LIMIT_PAGES}-page limit. The estimate can be off by a few pages: "
+              "the PDF gives the exact number.")
+    elif total > SOFT_LIMIT_PAGES:
+        print(f"WARNING: about {total:.0f} pages, close to the {HARD_LIMIT_PAGES}-page limit.")
     course = plan.get("course", course_dir.name)
-    pdf = gdir / f"{course} - Study Guide.pdf"
+    pdf = gdir / f"{file_title(course)} - Study Guide.pdf"
     if pdf.exists():
         real = pdf_page_count(pdf)
         print(f"Last PDF export: {real} pages (run 'pdf' again after changes).")
@@ -2258,14 +2625,18 @@ def _tex_table_safe(latex: str) -> str:
 
 def _prose_table_safe(text: str) -> str:
     s = re.sub(r"\s+", " ", str(text or "")).strip()
-    # Replace bare pipes outside $...$ with '/' and inside $...$ with '\vert '
+    # Escape bare pipes outside $...$ and replace those inside $...$ with '\vert '
     parts = re.split(r"(\$[^$]*\$)", s)
     out = []
     for i, part in enumerate(parts):
         if i % 2 == 1 and len(part) >= 2:
             out.append("$" + _tex_table_safe(part[1:-1]) + "$")
         else:
-            out.append(part.replace("|", "/"))
+            part = re.sub(r"(?<!\\)\|", r"\\|", part)
+            star = r"(?<![*\\])\*(?!\*)"
+            if len(re.findall(star, part)) % 2:     # an unpaired star ("P* measure") would start italics
+                part = re.sub(star, r"\\*", part)
+            out.append(part)
     return "".join(out)
 
 
@@ -2413,7 +2784,7 @@ def cmd_assemble(course_dir: Path) -> int:
             f"> Assembled {today} from {len(parts)} parts · sources: the course files in this folder", "",
             "## Cuprins · Contents", ""] + toc + [""]
     text = "\n".join(head) + "\n\n---\n\n" + "\n\n---\n\n".join(parts) + "\n"
-    target = gdir / f"{course} - Study Guide.md"
+    target = gdir / f"{file_title(course)} - Study Guide.md"
     target.write_text(text, encoding="utf-8")
     wpp = plan.get("words_per_page", 450)
     print(f"Wrote {target} (~{estimate_pages(text, wpp):.1f} pages).")
@@ -2486,27 +2857,31 @@ def pdf_page_count(path: Path) -> int:
     return len(re.findall(rb"/Type\s*/Page(?![s\w])", data))
 
 
-def cmd_pdf(course_dir: Path, md_path: Path = None, out: Path = None, title: str = None, mode: str = "guide") -> int:
+PRINT_SCALES = (1, 0.95, 0.9, 0.85)   # tried in turn while the PDF is over HARD_LIMIT_PAGES
+
+
+def cmd_pdf(course_dir: Path, md_path: Path = None, out: Path = None, title: str = None, mode: str = "guide",
+            scale: float = 1) -> int:
     plan = load_plan(course_dir)
     gdir = guide_dir(course_dir)
     course = plan.get("course", course_dir.name)
     if md_path is None:
         cmd_assemble(course_dir)
-        md_path = gdir / f"{course} - Study Guide.md"
+        md_path = gdir / f"{file_title(course)} - Study Guide.md"
     if not md_path.exists():
         sys.exit("Nothing to print yet.")
     build = gdir / "_build" / "pdf"
     copy_assets(build)
     shutil.copy2(SYSTEM_DIR / "pdf" / "print.css", build / "assets" / "print.css")
     lang = plan.get("language", "en")
-    html = (SYSTEM_DIR / "pdf" / "print.html").read_text(encoding="utf-8")
-    html = (html.replace("__LANG__", lang)
-                .replace("__MODE__", mode)
+    page_html = (SYSTEM_DIR / "pdf" / "print.html").read_text(encoding="utf-8")
+    page_html = (page_html.replace("__LANG__", lang)
+                .replace("__MODE__", mode).replace("__SCALE__", str(scale))
                 .replace("__TITLE__", title or f"{course} - Study Guide")
                 .replace("__MARKDOWN_JSON__", script_json(read_text(md_path))))
     page = build / "print.html"
-    page.write_text(html, encoding="utf-8")
-    out = out or gdir / f"{course} - Study Guide.pdf"
+    page.write_text(page_html, encoding="utf-8")
+    out = out or gdir / f"{file_title(course)} - Study Guide.pdf"
     browser = find_browser()
     if not browser:
         print("No Edge or Chrome found. Open this file in a browser and print it to PDF (Ctrl+P, Save as PDF):")
@@ -2532,7 +2907,11 @@ def cmd_pdf(course_dir: Path, md_path: Path = None, out: Path = None, title: str
         print(f"  {page.resolve()}")
         return 1
     pages = pdf_page_count(out)
-    print(f"Wrote {out} ({pages} pages).")
+    smaller = next((x for x in PRINT_SCALES if x < scale and pages * x * x / scale / scale <= HARD_LIMIT_PAGES), None)
+    if pages > HARD_LIMIT_PAGES and smaller:
+        print(f"{pages} pages at {scale:.0%} size, over the limit of {HARD_LIMIT_PAGES}: printing again at {smaller:.0%}.")
+        return cmd_pdf(course_dir, md_path, out, title, mode, smaller)
+    print(f"Wrote {out} ({pages} pages{'' if scale == 1 else f', text at {scale:.0%} size'}).")
     if pages > HARD_LIMIT_PAGES:
         print(f"ERROR: {pages} pages > {HARD_LIMIT_PAGES}. Tighten the longest units, then run pdf again.")
         return 1
@@ -2548,7 +2927,9 @@ def load_exams() -> dict:
 def course_app_data(course_dir: Path) -> dict:
     """Everything the practice app needs for one course."""
     plan = load_plan(course_dir)
-    merge_parts(course_dir)
+    errors, _ = merge_parts(course_dir)
+    if errors:
+        raise ValueError("; ".join(errors))
     gdir = guide_dir(course_dir)
     course = plan.get("course", course_dir.name)
     fdata = load_json(gdir / "formulas.json") or {"formulas": []}
@@ -2594,33 +2975,38 @@ def write_one_file_app(app: Path, out: Path) -> None:
         text = re.sub(r"url\(([^)]*\.woff2)\)", lambda k: "url(data:font/woff2;base64,"
                       + base64.b64encode((p.parent / k.group(1).strip("\"'")).read_bytes()).decode() + ")", text)
         return "<style>" + text + "</style>"
-    html = (app / "index.html").read_text(encoding="utf-8")
-    html = re.sub(r'<link rel="stylesheet" href="([^"]+)">', css, html)
-    html = re.sub(r'<script src="([^"]+)"></script>', lambda m: "<script>"
-                  + (app / m.group(1)).read_text(encoding="utf-8").replace("</script", "<\\/script") + "</script>", html)
-    out.write_text(html, encoding="utf-8")
+    page_html = (app / "index.html").read_text(encoding="utf-8")
+    page_html = re.sub(r'<link rel="stylesheet" href="([^"]+)">', css, page_html)
+    page_html = re.sub(r'<script src="([^"]+)"></script>', lambda m: "<script>"
+                  + (app / m.group(1)).read_text(encoding="utf-8").replace("</script", "<\\/script") + "</script>", page_html)
+    out.write_text(page_html, encoding="utf-8")
 
 
 def cmd_app(course_dir: Path) -> int:
     gdir = guide_dir(course_dir)
-    data = course_app_data(course_dir)
+    try:
+        data = course_app_data(course_dir)
+    except ValueError as e:
+        print(f"ERROR   {e}\nThe app was not rebuilt. Fix this and run it again.")
+        return 1
     course = data["course"]
+    name = file_title(course)
     units = data["units"]
     app = gdir / "app"
     copy_assets(app)
     copy_app_shell(app)
-    (app / "data.js").write_text("window.APP_DATA = " + script_json(data) + ";\n", encoding="utf-8")
-    write_one_file_app(app, gdir / f"{course} - Practice App (one file).html")
+    write_whole(app / "data.js", "window.APP_DATA = " + script_json(data) + ";\n")
+    write_one_file_app(app, gdir / f"{name} - Practice App (one file).html")
     write_hub_bundle()
     kinds = {}
     for q in data["items"]:
         kinds[q.get("kind")] = kinds.get(q.get("kind"), 0) + 1
     print(f"Wrote {app / 'index.html'}: {len(units)} chapters, {len(data['formulas'])} formulas, "
           + ", ".join(f"{v} {k}" for k, v in sorted(kinds.items())))
-    legacy_html = gdir / f"{course} - Practice App.html"
+    legacy_html = gdir / f"{name} - Practice App.html"
     exe = ensure_desktop_app()
     if exe:
-        lnk = gdir / f"{course} - Practice App.lnk"
+        lnk = gdir / f"{name} - Practice App.lnk"
         icon = DESKTOP_DIR / "app_icon.ico"
         ok = make_windows_shortcut(
             lnk, exe, f'--course "{course}"', WORKSPACE,
@@ -2648,7 +3034,7 @@ def cmd_export(course_dir: Path) -> int:
     if (gdir / "formulas.json").exists():
         cmd_cheatsheet(course_dir)
     code = cmd_pdf(course_dir)
-    cmd_app(course_dir)
+    code = cmd_app(course_dir) or code
     try:
         cmd_hub()
     except Exception as e:
@@ -2751,6 +3137,7 @@ def main() -> int:
                                             "commit", "weak", "review-pdf", "hub", "open", "desktop-build", "schedule", "serve", "digest", "judge", "coverage"])
     parser.add_argument("course_dir", nargs="?", help='e.g. "Courses/Finance" (not needed for sync-agents, hub, open, desktop-build, schedule, serve)')
     parser.add_argument("extra", nargs="*", help="set-status: ID status; finish/validate/pages: ID; commit: message; weak: progress file; review-pdf: R1; digest: unit IDs or all; serve: [port] [--open]")
+    parser.add_argument("--over", action="store_true", help="finish: accept an item that is over its page budget")
     parser.add_argument("--unit", help="Filter validate/pages output to one unit ID")
     args = parser.parse_args()
     if args.command == "serve":
@@ -2771,7 +3158,8 @@ def main() -> int:
     if args.command in ("commit", "weak", "review-pdf", "digest", "judge", "coverage", "set-status", "finish", "next"):
         return {"commit": cmd_commit, "weak": cmd_weak, "review-pdf": cmd_review_pdf,
                 "digest": cmd_digest, "judge": cmd_judge, "coverage": cmd_coverage,
-                "set-status": cmd_set_status, "finish": cmd_finish, "next": cmd_next}[args.command](course_dir, args.extra)
+                "set-status": cmd_set_status, "finish": cmd_finish, "next": cmd_next}[args.command](
+                    course_dir, args.extra + (["--over"] if args.over else []))
     if args.command == "validate":
         return cmd_validate(course_dir, unit_extra)
     if args.command == "pages":

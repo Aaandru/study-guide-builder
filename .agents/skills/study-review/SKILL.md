@@ -14,7 +14,8 @@ subagents: do it yourself (see "Team" in `AGENTS.md`).
 2. Run `python _system/tools/guide.py weak "Courses/<Course>"`.
    - It reads live progress directly from the desktop app's SQLite database
      (`_hub/study_guides.db`) automatically — no manual JSON export needed if the
-     student practices in `Study Hub.exe`.
+     student practices in `Study Hub.exe`. If there is also an exported file in
+     `_guide/progress/`, it uses the newer of the two and says which.
    - If it says no progress was found, tell the student:
      *Practice in `Study Hub.exe` (auto-saved to SQLite), or open Settings → Export
      progress, save the file in `Courses/<Course>/_guide/progress/`, then run

@@ -12,7 +12,8 @@ course folder (e.g. `Courses/Finance`) and the item ID (e.g. `C03`).
 
 ## Read only
 1. Run `python _system/tools/guide.py next "<course>" <ID>` to get this item's manifest,
-   language, `_text/` cache paths and `exam_focus` (do NOT read `plan.json`).
+   language, page budget, `_text/` cache paths, `exam_focus` and, for the exam, `exam_format`
+   (do NOT read `plan.json`).
 2. `_system/style-guide.md` and the ONE template matching `item.kind`:
    - `course`: `_system/templates/course-unit.md`
    - `seminar`: `_system/templates/seminar-unit.md`
@@ -28,12 +29,18 @@ course folder (e.g. `Courses/Finance`) and the item ID (e.g. `C03`).
 - `<course>/_guide/<item.output>`
 - For `course`/`seminar`: `<course>/_guide/formulas/<ID>.json` as `{"unit": "<ID>", "formulas": [...]}`
   before citing formula IDs (reuse existing IDs from `formula-index.md`; never duplicate).
+  No new formula in this chapter: write the file with `"formulas": []`.
 Never edit `formulas.json`, `question_bank.json`, `plan.json`, or source files.
 
 ## Rules
 - Follow the template and its "Done when" list strictly.
 - Recompute EVERY final number with a short Python script before writing it. Mark any
   disagreement with the source `> [!warning] Check`.
-- Stay within the item's `pages` budget (+15% max).
+- Before you call the source wrong, look at the page image or the original slide: an equation
+  can be missing or garbled in the text cache.
+- Stay within the item's `pages` budget (+15% max). Check with
+  `python _system/tools/guide.py pages "<course>" --unit <ID>`.
+- Run `python _system/tools/guide.py validate "<course>" --unit <ID>` and fix every ERROR.
+  Stop there: the parent runs `finish`, which marks the item done and saves it.
 - Reply in 1-2 lines:
   `<ID> written: <output> | new formulas: <n> | Check flags: <k>`.

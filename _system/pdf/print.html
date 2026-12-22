@@ -15,7 +15,7 @@
 <script>
 (function () {
   var LANG = "__LANG__";
-  var MODE = "__MODE__";
+  var MODE = "__MODE__", SCALE = __SCALE__;
   if (MODE === "review") document.body.classList.add("mode-review");
   var L = LANG === "ro"
     ? { answers: "Răspunsuri", see: "Răspunsul", atEnd: "la finalul capitolului" }
@@ -56,10 +56,11 @@
       var title = c.querySelector(".callout-title");
       ref.textContent = "→ " + L.see + " " + n + " " + L.atEnd;
       if (c.classList.contains("callout-question") && title) {   // keep the prompt visible, hide its answer
-        ref.textContent = title.textContent + " (" + L.see.toLowerCase() + " " + n + " " + L.atEnd + ")";
+        ref.innerHTML = title.innerHTML;
+        ref.appendChild(document.createTextNode(" (" + L.see.toLowerCase() + " " + n + " " + L.atEnd + ")"));
         ref.className = "ans-ref ans-prompt";
       }
-      if (title) title.textContent = n + ". " + title.textContent;
+      if (title) title.insertBefore(document.createTextNode(n + ". "), title.firstChild);
       c.replaceWith(ref);
       pending.push(c);
     });
@@ -95,6 +96,33 @@
       }
     });
   }
+  // A formula wider than its line is made smaller instead of being cut off at the edge.
+  function fitFormulas() {
+    root.style.zoom = "";
+    root.style.width = 180 / SCALE + "mm";   // A4 minus the side margins of print.css
+    Array.prototype.forEach.call(root.querySelectorAll(".katex"), function (k) {
+      var box = k.closest(".math-display, p, li, td, th, .callout-title, h3, h4, h5") || root, wide = 0;
+      var left = Infinity, right = -Infinity, display = box.className === "math-display";
+      Array.prototype.forEach.call(k.querySelectorAll(".katex-html > .base"), function (b) {
+        var r = b.getBoundingClientRect();
+        wide = Math.max(wide, r.width);
+        left = Math.min(left, r.left); right = Math.max(right, r.right);
+      });
+      if (display) wide = Math.max(wide, right - left);   // a displayed formula stays on one line
+      var cs = getComputedStyle(box), room = box.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      if (room > 0 && wide > room) k.style.fontSize = (parseFloat(getComputedStyle(k).fontSize) * Math.max(0.6, 0.985 * room / wide)) + "px";
+    });
+    Array.prototype.forEach.call(root.querySelectorAll("table"), function (t) {
+      var size = parseFloat(getComputedStyle(t).fontSize), full = t.parentNode.clientWidth;
+      for (var i = 0; i < 8 && t.offsetWidth > full + 1; i++) { size *= 0.95; t.style.fontSize = size + "px"; }
+      t.classList.toggle("long", t.offsetHeight > t.offsetWidth * 0.7);
+    });
+    root.style.width = "";
+    if (SCALE < 1) root.style.zoom = SCALE;   // a guide just over the page limit is printed slightly smaller
+  }
+  fitFormulas();   // also makes the browser load the formula fonts, whose real widths count
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitFormulas);
+  window.addEventListener("beforeprint", fitFormulas);
   document.body.classList.add("ready");
 })();
 </script>

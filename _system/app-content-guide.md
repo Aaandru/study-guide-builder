@@ -16,7 +16,7 @@ Every item has `id` (`Q-<ID>-<letter><nn>`: M mcq, R recall, F feynman, D drill)
 | `feynman` | 3-5 | 0-2 (only a new idea) | `concept`, `persona`, `student_prompt`, `must_cover` (3-5), `misconceptions` [{`claim`,`correction`}], `follow_ups` (2-3) |
 | `formula_drill` | ≥2 per new formula | same | `formula_id`, `drill_type` (state, variables, when_to_use, intuition, derive, apply), `student_prompt`, `difficulty`, `expected_answer` or, for `apply`, `numeric` {`inputs`, `answer`, `tolerance`, `expr`, `vary`} |
 
-- **mcq:** one idea per question, new numbers. The 3 wrong options are real mistakes
+- **mcq:** one idea per question, new numbers. `options` are 4 texts: write numbers in quotes. The 3 wrong options are real mistakes
   (undiscounted sum, wrong sign, year-0 discounted, rate/period mixed up), never jokes
   or "all of the above". Vary `correct`. `explanation` = method (formula ID), steps
   with numbers, answer, then one line per wrong option naming the mistake behind it.
@@ -38,7 +38,11 @@ Every item has `id` (`Q-<ID>-<letter><nn>`: M mcq, R recall, F feynman, D drill)
   (`{"k": [0.04, 0.14, 0.01]}` = min, max, step): the app then serves fresh numbers each
   time, displays **all** inputs (both varied and fixed), lets the student draw new numbers,
   and shows `expected_answer` after checking as the worked method. `validate` checks that
-  `expr` reproduces `answer` and stays finite across `vary` corners. Example:
+  `expr` reproduces `answer` and stays finite across `vary` corners.
+  A number that is in `vary` changes on screen, so `student_prompt` must not repeat it: write
+  "a project costs i0 and pays cf a year, as shown". Other numbers in the text ("over 3 years",
+  "monthly") are fine if they never change; then set `"free_text": true` inside `numeric` to
+  confirm it, or `validate` warns. Example:
   `"numeric": {"inputs": {"i0": 1000, "cf": 400, "k": 0.08}, "answer": 30.84,
   "expr": "-i0 + cf/(1+k) + cf/(1+k)**2 + cf/(1+k)**3", "vary": {"cf": [300, 550, 10], "k": [0.04, 0.14, 0.01]}}`
 
@@ -46,7 +50,8 @@ Every item has `id` (`Q-<ID>-<letter><nn>`: M mcq, R recall, F feynman, D drill)
 Formula fields: `id`, `name`, `latex` (no `$`), `variables` [{`symbol`,`meaning`,`unit`}],
 `when_to_use`, `unit`, `source`, optional `assumptions`, `common_mistakes`, `topic`,
 `related`, `supplement`. Give every formula at least 3 memory aids, best first:
-- `derivation`: 3-6 short steps rebuilding it from something simpler;
+- `derivation`: a list `["step 1", "step 2", …]` of 3-6 short steps rebuilding it from something
+  simpler (a list, not one long text);
 - `intuition`: why it has this shape, 1-3 sentences;
 - `example`: a tiny worked example with round numbers, 2-3 lines;
 - `chunks`: [{`part` (LaTeX), `meaning`}];

@@ -17,13 +17,14 @@ guide, so it sees more. No subagents: do them yourself (see "Team" in `AGENTS.md
      chapter. Point out any chapter that read a PDF instead of the text cache.
    - `python _system/tools/guide.py coverage "Courses/<Course>"`: content pages no
      chapter cites.
-   - For any chapter whose questions were never blind-checked, run the judge step from
+   - For any chapter that `validate` lists under "blind check … not recorded", run the judge step from
      `.agents/skills/study-next/SKILL.md`.
 2. Open each finished unit and check it against `_system/quality-checklist.md`. Look at
    the solved exercises first, since that is where errors cost the most.
 3. Pick 3 numeric answers from across the guide and recompute them independently. If
    you can run code, use Python.
-4. Report a table (file | problem | severity | fix). Fix ERROR rows right away, unless
+4. Report a table (file | problem | severity | fix). ERROR means a student would learn
+   something wrong or something is broken; everything else is a WARNING. Fix ERROR rows right away, unless
    the fix means rewriting a whole unit. In that case, ask first.
 5. Check the app content too. Pick 3 `mcq` items and confirm that exactly one option is
    right and that the explanation's numbers recompute. Pick 2 formulas and check that

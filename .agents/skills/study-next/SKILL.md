@@ -49,9 +49,10 @@ the item ID (no subagents: do it yourself from the finished chapter, following
 **Blind check (course and seminar).** Run `guide.py judge "Courses/<Course>" <ID>`, give
 the sheet to the `question-checker` subagent (it answers without the key, on a different
 model where the tool allows it), then run the same command again. Fix every `CHECK` line: the key, the question
-or the chapter is wrong, or the question is ambiguous. `guide.py judge` auto-deletes
-`_build/judge-<ID>.answers.json` when all items pass; if you fixed `CHECK` lines, delete
-it once done. Without subagents, skip this step and say so
+or the chapter is wrong, or the question is ambiguous. The result is recorded in
+`_guide/judge-log.json`, and `validate` lists the chapters that were never checked. `guide.py judge`
+auto-deletes `_build/judge-<ID>.answers.json` when all items pass; if you fixed `CHECK` lines,
+delete it once done. Without subagents, skip this step and say so
 in the report: a model checking its own questions misses most of its own errors.
 
 **cheatsheet:** search every unit for its formulas heading (don't read whole units),
@@ -60,9 +61,10 @@ add anything missing to the right `formulas/<ID>.json`, then run
 
 ## After writing
 1. `python _system/tools/guide.py finish "Courses/<Course>" <ID>` (runs scoped `validate`,
-   `coverage`, `pages`, sets `<ID>` to `done`, and commits in one call). If it reports
-   validation errors, important uncited pages in `_text/`, or >15% page overrun (cut
-   repetition, never solved steps), fix them and run `finish` again.
+   `coverage`, `pages`, sets `<ID>` to `done`, and commits in one call). It refuses a missing or
+   empty chapter, validation errors and a page overrun above 15%. Fix them (cut repetition,
+   never solved steps), also any important uncited pages in `_text/`, and run it again. Only
+   when nothing is left to cut, accept the length with `finish … <ID> --over` and say so.
 2. Check the template's "Done when" list and fix what fails.
 3. All items done → `guide.py export "Courses/<Course>"` (PDF + app; over 100 pages →
    shorten the longest units, export again).

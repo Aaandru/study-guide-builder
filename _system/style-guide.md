@@ -17,6 +17,8 @@
 
 ## Math
 - `$...$` inline, `$$...$$` display on its own lines. Define each symbol on first use.
+- A dollar sign for money inside text is written `\$5` or `5 USD`: a bare `$` starts a formula.
+- Inside a table, write `\vert` instead of `|` in a formula.
 - Show formula → formula with numbers → result. Round only at the end: 2 decimals for
   money, 2-4 for rates, unless the course does otherwise.
 

@@ -16,7 +16,12 @@ course folder (e.g. `Courses/Finance`) and the output of the `guide.py` checks.
    only then compare it with the guide.
 3. Judge a disagreement against the source text in `<course>/_guide/_text/`.
 
-Change nothing: no guide, app or source file. The parent makes the fixes.
+Change no guide, app or source file: the parent makes the fixes. (`guide.py` may refresh its own
+generated files while you run its checks. That is fine.)
+
+Severity: **ERROR** = a student would learn or practise something wrong, or something is
+broken (wrong number, formula or answer key, unreadable formula, missing answer, invented
+source). **WARNING** = everything else (style, budget, missing prompt, thin coverage).
 
 ## Reply with
 - a table: file | problem | severity (ERROR, WARNING) | exact fix;

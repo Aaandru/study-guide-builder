@@ -28,13 +28,14 @@ Same output and quality as repeating `/study-next`, without stopping between ite
         *(Pipelining: `app-content-writer` for `N` may run in parallel with `chapter-writer`
         for `N+1`.)*
      4. Run `guide.py finish "Courses/<Course>" <ID>` (scoped validate + coverage + pages +
-        mark done + commit) and append one line to `_guide/run-log.md`:
+        mark done + commit; it refuses an item over budget, see study-next) and append one line to `_guide/run-log.md`:
         `<ID> | pages used/budget | flags | done`.
    - **Without subagents:** read `.agents/skills/study-next/SKILL.md`, the style guide and
      each template ONCE, then run `study-next` for every item using `guide.py next`,
      `set-status`, and `finish`. Compact or summarise the context every 3-4 items.
 3. When all items are done: `guide.py export "Courses/<Course>"` (validate, cheatsheet,
-   PDF, app, `usage.md`). Over 100 pages → shorten the longest units first (repeated
+   PDF, app, `usage.md`). A guide a little over 100 pages is printed at
+   95-85% text size by itself. Still over → shorten the longest units first (repeated
    theory, never solved steps), export again.
 4. Follow `.agents/skills/study-check/SKILL.md` (it uses the `guide-auditor` subagent) and
    fix every ERROR row.

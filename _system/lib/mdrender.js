@@ -17,18 +17,35 @@
     });
   }
 
+  /* A callout that starts right under another quoted line needs a break first, or its "[!type]" shows as text.
+     So does a line right under a table, or it becomes a table row. */
+  function splitCallouts(src) {
+    var depth = function (l) { var m = /^[ \t]*((?:>[ \t]?)+)/.exec(l || ""); return m ? m[1].replace(/[^>]/g, "").length : 0; }, out = [];
+    src.split("\n").forEach(function (line) {
+      var prev = out[out.length - 1], d = depth(line);
+      if (d && depth(prev) >= d && /^[ \t]*(?:>[ \t]?)+\[!\w+\]/.test(line)) out.push(/^[ \t]*/.exec(line)[0] + new Array(d).join("> "));
+      else if (/^[ \t>]*\|.*\|[ \t]*$/.test(prev || "") && depth(prev) === d && /^[ \t>]*[^ \t>|]/.test(line) && line.indexOf("|") < 0) out.push(new Array(d + 1).join("> "));
+      out.push(line);
+    });
+    return out.join("\n");
+  }
+
   /* Protect code first (so $ in R code such as df$col is not read as math), then math, then run marked. */
   function toHtml(src) {
     var code = [], math = [];
-    src = String(src || "");
+    src = splitCallouts(String(src || "").replace(/\r\n/g, "\n"));
+    // Inside a formula, `code` and **bold** are not LaTeX: keep only their text.
+    function plain(tex) {
+      return tex.replace(/\u0000C(\d+)\u0000/g, function (m, i) { return code[+i].replace(/^`+|`+$/g, "").replace(/([%#&_])/g, "\\$1"); }).replace(/\*\*([^*\n]+?)\*\*/g, "$1");
+    }
     src = src.replace(/```[\s\S]*?```/g, function (m) { code.push(m); return "\u0000C" + (code.length - 1) + "\u0000"; });
     src = src.replace(/`[^`\n]+`/g, function (m) { code.push(m); return "\u0000C" + (code.length - 1) + "\u0000"; });
     src = src.replace(/\$\$([\s\S]+?)\$\$/g, function (m, tex) {
       var cleaned = tex.replace(/\n[ \t]*>[ \t]?/g, "\n");
-      math.push([cleaned, true]);
+      math.push([plain(cleaned), true]);
       return "@@MATH" + (math.length - 1) + "@@";
     });
-    src = src.replace(/(^|[^\\$])\$([^$\n]+?)\$/g, function (m, pre, tex) { math.push([tex, false]); return pre + "@@MATH" + (math.length - 1) + "@@"; });
+    src = src.replace(/(^|[^\\$])\$((?:\\.|[^$\\\n])+?)\$/g, function (m, pre, tex) { math.push([plain(tex), false]); return pre + "@@MATH" + (math.length - 1) + "@@"; });
     // A bare "<" or ">" in prose (e.g. "NPV < 0") can make marked swallow the text up to a later ">" as HTML
     // and break **bold**. Escape comparison signs that are not tags and not blockquote markers.
     src = src.replace(/<(?![a-zA-Z\/!])/g, "&lt;");
@@ -38,6 +55,8 @@
       if (/<[a-zA-Z\/][^>\n]*$/.test(before)) return m;
       return a + sp + "&gt;";
     });
+    // "sigma*h and sigma*k" is a product, not italics
+    src = src.replace(/([A-Za-z0-9)\]}])\*(?=[A-Za-z0-9(\[])/g, "$1\\*");
     src = src.replace(/\u0000C(\d+)\u0000/g, function (m, i) { return code[+i]; });
     // breaks: true matches Obsidian, where a single line break starts a new line
     var html = window.marked.parse(src, { gfm: true, breaks: true });
@@ -56,17 +75,20 @@
       var bq = quotes[q];
       var first = bq.firstElementChild;
       if (!first) continue;
-      var m = first.innerHTML.match(/^\s*\[!(\w+)\]([-+]?)[ \t]*([^\n<]*)(?:\n|<br\s*\/?>)?/);
-      if (!m) continue;
-      var type = m[1].toLowerCase(), folded = m[2] === "-", title = m[3].trim();
-      first.innerHTML = first.innerHTML.slice(m[0].length);
+      var m = /^\s*\[!(\w+)\]([-+]?)[ \t]*/.exec(first.textContent);
+      if (!m || !first.firstChild || first.firstChild.nodeType !== 3 || first.firstChild.data.length < m[0].length) continue;
+      var type = m[1].toLowerCase(), folded = m[2] === "-";
+      // The title is the whole first line, formulas and bold text included.
+      var t = document.createElement("div");
+      t.className = "callout-title";
+      first.firstChild.data = first.firstChild.data.slice(m[0].length);
+      while (first.firstChild && first.firstChild.nodeName !== "BR") t.appendChild(first.firstChild);
+      if (first.firstChild) first.firstChild.remove();
+      if (!t.textContent.trim()) t.textContent = type.charAt(0).toUpperCase() + type.slice(1);
       if (!first.innerHTML.trim()) first.remove();
       var div = document.createElement("div");
       div.className = "callout callout-" + type + (folded ? " callout-folded" : "");
       div.setAttribute("data-type", type);
-      var t = document.createElement("div");
-      t.className = "callout-title";
-      t.textContent = title || type.charAt(0).toUpperCase() + type.slice(1);
       var body = document.createElement("div");
       body.className = "callout-body";
       while (bq.firstChild) body.appendChild(bq.firstChild);
