@@ -1,0 +1,68 @@
+{
+ "unit": "C02",
+ "formulas": [
+  {
+   "id": "F-C02-01",
+   "name": "Cost of equity (CAPM)",
+   "latex": "r_e = r_f + \\beta (r_m - r_f)",
+   "variables": [
+    {
+     "symbol": "r_f",
+     "meaning": "risk-free rate",
+     "unit": "%"
+    },
+    {
+     "symbol": "\\beta",
+     "meaning": "market risk of the share",
+     "unit": ""
+    }
+   ],
+   "when_to_use": "To estimate what shareholders ask for.",
+   "common_mistakes": [
+    "multiplying beta by $r_m$ alone"
+   ],
+   "topic": "Cost of capital",
+   "unit": "C02",
+   "source": "sample",
+   "memory": {
+    "intuition": "A base rate plus pay for risk.",
+    "mnemonic": "**Base + beta × bonus.**",
+    "example": "$4 + 1.2 \\cdot 6 = 11.2\\%$."
+   }
+  },
+  {
+   "id": "F-C02-02",
+   "name": "Weighted average cost of capital",
+   "latex": "WACC = \\frac{E}{V} r_e + \\frac{D}{V} r_d (1 - T)",
+   "variables": [
+    {
+     "symbol": "E",
+     "meaning": "market value of equity",
+     "unit": "€"
+    },
+    {
+     "symbol": "D",
+     "meaning": "market value of debt",
+     "unit": "€"
+    },
+    {
+     "symbol": "T",
+     "meaning": "tax rate",
+     "unit": "%"
+    }
+   ],
+   "when_to_use": "To discount projects as risky as the company itself.",
+   "common_mistakes": [
+    "forgetting the tax shield"
+   ],
+   "topic": "Cost of capital",
+   "unit": "C02",
+   "source": "sample",
+   "memory": {
+    "intuition": "A blended price of money: each source counts by its size.",
+    "mnemonic": "Only **debt** gets the tax discount.",
+    "example": "$0.6 \\cdot 12 + 0.4 \\cdot 6 \\cdot 0.75 = 9\\%$."
+   }
+  }
+ ]
+}

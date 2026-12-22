@@ -1,0 +1,86 @@
+{
+ "course": "Corporate Finance (sample)",
+ "language": "en",
+ "approved": true,
+ "page_budget": 40,
+ "words_per_page": 450,
+ "exam_format": {
+  "duration_min": 90,
+  "structure": "Part I theory (3p), Part II problem (6p), 1p free",
+  "allowed_materials": "calculator, no formula sheet",
+  "source": "sample"
+ },
+ "items": [
+  {
+   "id": "C01",
+   "kind": "course",
+   "title": "Project appraisal: NPV and IRR",
+   "sources": [],
+   "output": "units/C01.md",
+   "pages": 5,
+   "status": "done",
+   "pairs_with": "S01"
+  },
+  {
+   "id": "S01",
+   "kind": "seminar",
+   "title": "NPV and IRR in practice",
+   "sources": [],
+   "output": "units/S01.md",
+   "pages": 5,
+   "status": "done",
+   "pairs_with": "C01"
+  },
+  {
+   "id": "C02",
+   "kind": "course",
+   "title": "The cost of capital",
+   "sources": [],
+   "output": "units/C02.md",
+   "pages": 4,
+   "status": "done"
+  },
+  {
+   "id": "C03",
+   "kind": "course",
+   "title": "Pricing a bond",
+   "sources": [],
+   "output": "units/C03.md",
+   "pages": 4,
+   "status": "done"
+  },
+  {
+   "id": "T1",
+   "kind": "test",
+   "title": "Checkpoint test 1",
+   "sources": [],
+   "output": "tests/T1.md",
+   "pages": 3,
+   "status": "done",
+   "covers": [
+    "C01",
+    "S01",
+    "C02",
+    "C03"
+   ]
+  },
+  {
+   "id": "CHEATSHEET",
+   "kind": "cheatsheet",
+   "title": "Formula sheet",
+   "sources": [],
+   "output": "cheatsheet.md",
+   "pages": 3,
+   "status": "done"
+  },
+  {
+   "id": "EXAM",
+   "kind": "exam",
+   "title": "Exam model",
+   "sources": [],
+   "output": "exam_model.md",
+   "pages": 5,
+   "status": "done"
+  }
+ ]
+}

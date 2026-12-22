@@ -4,8 +4,8 @@
 - Sources: this item's `_guide/_text/` files only. Budget: the item's `pages` in plan.json.
 - Follow the sections below in order. `(optional)` sections may be dropped when the
   source has nothing for them. Text in <angle brackets> is instruction: replace it.
-- Headings are bilingual "<guide language> · English" as shown; for an English guide
-  keep only the English half.
+- Headings are in English as shown; for a guide in another language write
+  "<guide language> · English".
 - Every exercise in the lecture is re-solved in full, or (budget tight) one of each
   type in full plus a "Solved like" table (see the seminar template).
 - New formulas go in `formulas/<ID>.json` before their ID is used in the text.
@@ -25,7 +25,7 @@
 
 > Source: <exact filename>, slides <a-b> · Practised in: S03
 
-## Întrebări de pornire · Before you read
+## Before you read
 <2-3 questions the student tries to answer BEFORE reading, even by guessing. Pick the
 questions the chapter's key takeaways answer. Guessing first makes the answer stick
 better when it comes (pretesting effect).>
@@ -33,10 +33,10 @@ better when it comes (pretesting effect).>
 > [!success]- Answers (check after reading)
 > 1. <one line + where in the chapter>
 
-## Ce trebuie să știi · Key takeaways
+## Key takeaways
 <3-6 bullets, one sentence each, that the student should be able to say from memory.>
 
-## Teorie · Theory
+## Theory
 <Only what is needed to understand and solve problems, in the lecture's order. Under
 each sub-heading: definition → intuition (why it works) → when it is used → formula IDs.
 Short paragraphs; tables for comparisons; one concrete example per abstract idea. Cite
@@ -44,19 +44,19 @@ inline (slide 14). Outside material is [Supplement].>
 
 ### <Concept 1>
 
-## Cazuri care seamănă · Looks similar, different method   (optional)
+## Looks similar, different method   (optional)
 <Include when the lecture has 2+ competing formulas or boundary conditions students confuse
 (contrasting cases). 2-4 rows.>
 | Signal in the problem | Use this method / formula | Why NOT the look-alike |
 |---|---|---|
 | <cue> | <method + F-ID> | <what fails if you pick the wrong one> |
 
-## Formule · Formulas
+## Formulas
 | ID | Formula | In words | Source |
 |---|---|---|---|
 | F-C03-01 | $NPV = \sum_{t=0}^{n} \frac{CF_t}{(1+k)^t}$ | PV of all cash flows at cost of capital k | slide 9 |
 
-## Exemple rezolvate · Worked examples   (optional)
+## Worked examples   (optional)
 <The lecture's own examples, re-solved. None in the lecture: write one exam-style
 example labelled [Supplement].>
 
@@ -76,7 +76,7 @@ $$NPV = -1000 + \frac{400}{1.08} + \frac{400}{1.08^2} + \frac{400}{1.08^3} = -10
 > [!warning] Common mistake
 > <the typical error here>
 
-## Exerciții propuse · Exercises to try
+## Exercises to try
 <3-5, easy → exam level, none repeating a solved example. If an earlier chapter exists,
 make the last one need an earlier chapter's method too, without saying which
 (interleaving).>
@@ -88,10 +88,10 @@ make the last one need an earlier chapter's method too, without saying which
 > [!success]- Answer
 > <final numbers + one line of method>
 
-## Întrebări Feynman · Feynman prompts
+## Feynman prompts
 <2-4 one-line questions in a confused student's voice. The full items live in the app.>
 
-## Autoevaluare · Self-check
+## Self-check
 **Brain dump:** close the guide and write the key takeaways and formulas from memory
 (2 minutes), then compare.
 <Then 4-5 questions: at least one "why", one "when does this NOT apply", two short
@@ -100,5 +100,5 @@ calculations.>
 > [!success]- Answers
 > 1. <answer>
 
-## Recitește · Re-read in the source
+## Re-read in the source
 <2-3 pointers to slides worth re-reading, and why.>

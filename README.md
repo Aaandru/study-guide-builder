@@ -34,9 +34,9 @@ This workspace turns your lecture and seminar files into three things for each c
 | | |
 |---|---|
 | **Read a chapter and practise it** ![Study Track page with the chapter list and notes](docs/images/chapters.png) | **Timed tests** ![A timed test question with four options](docs/images/test.png) |
-| **Flashcards with spaced repetition** ![A flashcard asking for a formula, with the answer shown](docs/images/flashcards.png) | **Formulas with memory aids** ![The page of one formula](docs/images/formulas.png) |
+| **Flashcards with spaced repetition** ![A flashcard with its answer shown](docs/images/flashcards.png) | **Formulas with memory aids** ![The page of one formula](docs/images/formulas.png) |
 
-The pictures show a small made-up course in English with example progress. No real course is in them.
+The pictures show the sample course that comes with the kit, with example progress. No real course is in them.
 
 ## Which AI agents it works with
 
@@ -96,11 +96,11 @@ and run `python _system/tools/guide.py sync-agents`.
 ```
 Courses/
   Finance/                     <- one folder per course
-    Curs 1.pdf
+    Lecture 1.pdf
     Seminar 1.pdf
-    Curs 2.pdf
+    Lecture 2.pdf
     ...
-    Model examen 2025.pdf   <- optional, but it makes the mock exam match the real one
+    Exam 2025.pdf           <- optional, but it makes the mock exam match the real one
 ```
 
 PDFs work best, though `guide.py extract` also reads `.pptx` and `.docx` directly (export older `.ppt`, `.doc` and `.xlsx` files to PDF first). The agent writes only
@@ -109,7 +109,7 @@ into `Courses/<course>/_guide/` and never changes your files.
 ## Two ways to build a guide
 
 First run `/study-plan Finance` (once per course). The agent lists the files, proposes the
-order (Curs 1 → Seminar 1 → Curs 2 …), splits the page budget, and asks you up to 4
+order (Lecture 1 → Seminar 1 → Lecture 2 …), splits the page budget, and asks you up to 4
 questions. Reply `approved`.
 
 | | Step by step | All at once |
@@ -334,16 +334,16 @@ formula's structure is arbitrary; derivations and intuitions come first.
 - **`[!warning] Check`** means the agent's answer disagrees with your slides. Look at the
   slide and decide, because slides contain typos too.
 - **`[Supplement]`** marks content that isn't in your files.
-- **Language:** the guide uses your files' language. Romanian is written as natural
-  academic Romanian, with the English term in parentheses on first use.
+- **Language:** the guide uses your files' language. In any language other than English, it gives the
+  English term in parentheses on first use.
 - **Running it by hand:** `python _system/tools/guide.py export "Courses/Finance"`. The other
   commands are status, validate, pages, cheatsheet, assemble, pdf and app.
 - **No Edge or Chrome found?** Open `_guide/_build/pdf/print.html` in any browser and
   print it to PDF (Ctrl+P → Save as PDF).
-- **Example:** `_system/example/Investitii directe (sample)/` is a finished mini-course.
+- **Example:** `_system/example/Corporate Finance (sample)/` is a finished mini-course.
   Run
-  `python _system/tools/guide.py export "_system/example/Investitii directe (sample)"` to build its PDF and Practice App
-  (the sample is in Romanian and was written for this kit).
+  `python _system/tools/guide.py export "_system/example/Corporate Finance (sample)"` to build its PDF and Practice App.
+  It was written for this kit, not taken from a real course.
 - **Older tools:** if your Gemini tool only reads `GEMINI.md`, copy `AGENTS.md` to
   `GEMINI.md`.
 

@@ -13,4 +13,4 @@ Each template's "Done when" list is the per-item check. For an audit also check:
   per seminar; self-checks contain "why" questions; tests mix topics and earlier units.
 - **App:** each chapter within the amounts in `app-content-guide.md`; exactly one right
   mcq option; distractors are real mistakes; memory aids mathematically correct.
-- **Budget and style:** every item within +15%; no padding; Romanian natural, with ș ț.
+- **Budget and style:** every item within +15%; no padding; natural prose in the guide's language.

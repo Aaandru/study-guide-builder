@@ -17,27 +17,27 @@
 
 ---
 
-# Model de examen · Exam model: <Course>
+# Exam model: <Course>
 
 > Format: <duration> · <structure> · <allowed materials> · Based on: <past exam file, or "default format">
 > Take it once, timed, in one sitting 3-6 days before the exam. Two days later, redo
 > only the questions where you lost points.
 
-## Subiectul I · <Theory> (<points>)
+## Part I · <Theory> (<points>)
 ...
 
-## Subiectul II · <Problem> (<points>)
+## Part II · <Problem> (<points>)
 ...
 
 ---
 
-## Rezolvare și barem · Solutions and marking scheme
+## Solutions and marking scheme
 <One collapsed callout per question: full solution in the seminar format, marking like
 "2p method, 2p calculation, 1p interpretation".>
 
-> [!success]- Subiectul II · solution
+> [!success]- Part II · solution
 > ...
 
-## Hartă de recapitulare · Revision map
+## Revision map
 | Question | Units tested | Formulas |
 |---|---|---|

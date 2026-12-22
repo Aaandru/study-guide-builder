@@ -5,7 +5,7 @@
   "required": ["course", "language", "approved", "page_budget", "items"],
   "properties": {
     "course": {"type": "string", "description": "Exact course folder name"},
-    "language": {"type": "string", "description": "Output language code, e.g. ro or en"},
+    "language": {"type": "string", "description": "Output language code, e.g. en or fr"},
     "approved": {"type": "boolean", "description": "Set true only after the student approves the plan"},
     "page_budget": {"type": "number", "maximum": 95, "description": "Total estimated pages; keep at or below 95"},
     "words_per_page": {"type": "number", "default": 450},
@@ -18,7 +18,7 @@
         "source": {"type": "string", "description": "File the format was taken from, or 'student' or 'default'"}
       }
     },
-    "exam_focus": {"type": "array", "items": {"type": "string"}, "description": "Topics or problem types that past exams, assignments or problem sets test, e.g. 'NPV with unequal cash flows (Examen 2024.pdf)'"},
+    "exam_focus": {"type": "array", "items": {"type": "string"}, "description": "Topics or problem types that past exams, assignments or problem sets test, e.g. 'NPV with unequal cash flows (Exam 2024.pdf)'"},
     "could_not_read": {"type": "array", "items": {"type": "string"}},
     "items": {
       "type": "array",

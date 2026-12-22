@@ -1,0 +1,39 @@
+{
+ "unit": "C03",
+ "formulas": [
+  {
+   "id": "F-C03-01",
+   "name": "Bond price",
+   "latex": "P = \\sum_{t=1}^{n} \\frac{C}{(1+y)^t} + \\frac{F}{(1+y)^n}",
+   "variables": [
+    {
+     "symbol": "C",
+     "meaning": "yearly coupon",
+     "unit": "€"
+    },
+    {
+     "symbol": "F",
+     "meaning": "face value",
+     "unit": "€"
+    },
+    {
+     "symbol": "y",
+     "meaning": "market yield",
+     "unit": "%"
+    }
+   ],
+   "when_to_use": "To price a bond with fixed coupons.",
+   "common_mistakes": [
+    "forgetting to discount the face value"
+   ],
+   "topic": "Bonds",
+   "unit": "C03",
+   "source": "sample",
+   "memory": {
+    "intuition": "A row of small payments and one large one at the end.",
+    "mnemonic": "**Coupons one by one, face value once**, at the end.",
+    "example": "$P = 1027.75$ for a 5% coupon at a 4% yield."
+   }
+  }
+ ]
+}

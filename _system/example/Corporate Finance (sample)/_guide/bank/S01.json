@@ -1,0 +1,69 @@
+{
+ "unit": "S01",
+ "items": [
+  {
+   "id": "Q-S01-M01",
+   "kind": "mcq",
+   "unit": "S01",
+   "question": "The NPV of −1,000, 100, 300, 800 at $k = 8\\%$ is about:",
+   "options": [
+    "€−15.14",
+    "€200.00",
+    "€15.14",
+    "€−92.59"
+   ],
+   "correct": 0,
+   "explanation": "$-1000 + \\frac{100}{1.08} + \\frac{300}{1.08^2} + \\frac{800}{1.08^3} = -15.14$. €200 is the undiscounted sum, the typical mistake.",
+   "difficulty": 2,
+   "source": "sample"
+  },
+  {
+   "id": "Q-S01-M02",
+   "kind": "mcq",
+   "unit": "S01",
+   "question": "Interpolating between 6% and 8% gives IRR ≈ 7.37%, but the exact value is 7.36%. Why?",
+   "options": [
+    "The NPV curve is convex and the chord lies above it",
+    "Interpolation is exact; the gap is only rounding",
+    "The rates 6% and 8% are too far apart",
+    "NPV falls in a straight line as k rises"
+   ],
+   "correct": 0,
+   "explanation": "The chord crosses zero slightly to the right of the curve, so interpolation slightly **overestimates** the IRR.",
+   "difficulty": 3,
+   "source": "sample"
+  },
+  {
+   "id": "Q-S01-R01",
+   "kind": "recall",
+   "unit": "S01",
+   "front": "Does linear interpolation over- or underestimate the IRR?",
+   "back": "It slightly overestimates it, because NPV is convex in $k$.",
+   "source": "sample"
+  },
+  {
+   "id": "Q-S01-R02",
+   "kind": "recall",
+   "unit": "S01",
+   "front": "What is the 3-year annuity factor at 8%?",
+   "back": "$\\frac{1 - 1.08^{-3}}{0.08} = 2.5771$",
+   "source": "sample"
+  },
+  {
+   "id": "Q-S01-R03",
+   "kind": "recall",
+   "unit": "S01",
+   "front": "What is the typical mistake with uneven cash flows?",
+   "back": "Comparing the undiscounted sum with the investment.",
+   "source": "sample"
+  },
+  {
+   "id": "Q-S01-R04",
+   "kind": "recall",
+   "unit": "S01",
+   "front": "Between which rates do you interpolate?",
+   "back": "Two close rates, one with NPV > 0 and one with NPV < 0.",
+   "source": "sample"
+  }
+ ]
+}

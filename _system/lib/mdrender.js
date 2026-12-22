@@ -29,7 +29,7 @@
       return "@@MATH" + (math.length - 1) + "@@";
     });
     src = src.replace(/(^|[^\\$])\$([^$\n]+?)\$/g, function (m, pre, tex) { math.push([tex, false]); return pre + "@@MATH" + (math.length - 1) + "@@"; });
-    // A bare "<" or ">" in prose (e.g. "VAN < 0") can make marked swallow the text up to a later ">" as HTML
+    // A bare "<" or ">" in prose (e.g. "NPV < 0") can make marked swallow the text up to a later ">" as HTML
     // and break **bold**. Escape comparison signs that are not tags and not blockquote markers.
     src = src.replace(/<(?![a-zA-Z\/!])/g, "&lt;");
     src = src.replace(/([^\s>])([ \t]*)>(?=[\s\d])/g, function (m, a, sp, offset, full) {

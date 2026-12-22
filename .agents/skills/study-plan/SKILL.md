@@ -32,9 +32,9 @@ its questions in step 8, and make small changes to `plan.json` yourself.
    the filename alone, and do not read whole files at this stage.
    - Use the token sizes from extract when you split the page budget in step 5:
      bigger sources usually need more pages.
-   - Signals for lectures: "Curs", "C1", "Lecture", "Prelegere".
-   - Signals for seminars: "Seminar", "S1", "Aplicații", "Exerciții", "Lab".
-   - Signals for the exam: "Examen", "Subiecte", "Model", "Test", "Fișa disciplinei".
+   - Signals for lectures: "Lecture", "L1", "Chapter", "Slides", or the same in the course's language.
+   - Signals for seminars: "Seminar", "S1", "Tutorial", "Exercises", "Problem set", "Lab".
+   - Signals for the exam: "Exam", "Past paper", "Model", "Test", "Syllabus".
    - A file you cannot read (a scan without text, `.ppt`, `.doc`): list it under
      "Could not read" and ask the student to export it as a PDF.
 

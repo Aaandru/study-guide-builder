@@ -7,7 +7,8 @@
 - Solve EVERY exercise in the seminar's order and numbering. If the budget can't hold
   them all, solve one of each type in full and put the rest in the "Solved like" table
   with their final answers (verified in code).
-- Headings are bilingual as shown; for an English guide keep only the English half.
+- Headings are in English as shown; for a guide in another language write
+  "<guide language> · English".
 - Exercise types listed in plan.json `exam_focus` get ` ⭐` in their heading.
 
 ## Done when
@@ -23,11 +24,11 @@
 
 > Source: <exact filename>, pages <a-b> · Theory in: C03
 
-## Recapitulare rapidă · Quick recap
+## Quick recap
 <At most 6 lines: the concepts and formula IDs this seminar uses.>
 Formulas used: F-C03-01, F-C02-04
 
-## Exerciții rezolvate · Solved exercises
+## Solved exercises
 
 ### Exercise 1 (p. 2)
 **Statement:** <full statement, or a faithful paraphrase if very long>
@@ -51,7 +52,7 @@ Formulas used: F-C03-01, F-C02-04
 |---|---|---|---|
 | 5 | NPV with unequal cash flows | 112.40 | Ex. 1 |
 
-## Variante de exersat · Variants to try
+## Variants to try
 <3-4 variants, hints and answers in collapsed callouts.>
 - **V1 (completion):** a solved exercise with new numbers where the first steps are
   given and the student finishes the rest (faded worked example).
@@ -63,10 +64,10 @@ Formulas used: F-C03-01, F-C02-04
 - **V4 (mixed):** if an earlier chapter exists, a problem that also needs one of its
   methods, not labelled with which (interleaving).
 
-## Exerciții de formule · Formula drills
+## Formula drills
 <One line per formula used, e.g. "State F-C03-01 and say when it does not apply." The
 full drills live in the app.>
 
-## Autoevaluare · Self-check
+## Self-check
 <3 quick questions, one of them "which method would you use for …, and why?". Answers
 collapsed.>

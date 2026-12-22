@@ -1,0 +1,103 @@
+{
+ "unit": "C01",
+ "formulas": [
+  {
+   "id": "F-C01-01",
+   "name": "Net present value (NPV)",
+   "latex": "NPV = \\sum_{t=0}^{n} \\frac{CF_t}{(1+k)^t}",
+   "variables": [
+    {
+     "symbol": "CF_t",
+     "meaning": "cash flow in year t",
+     "unit": "€"
+    },
+    {
+     "symbol": "k",
+     "meaning": "cost of capital",
+     "unit": "%"
+    },
+    {
+     "symbol": "n",
+     "meaning": "length of the project",
+     "unit": "years"
+    }
+   ],
+   "when_to_use": "To accept or reject a project, and to choose between mutually exclusive ones.",
+   "common_mistakes": [
+    "discounting the investment in year 0",
+    "using a nominal rate with real cash flows"
+   ],
+   "topic": "Appraisal criteria",
+   "unit": "C01",
+   "source": "sample",
+   "memory": {
+    "intuition": "Every cash flow travels back in time to today and loses $k\\%$ for each year of the trip. NPV is the luggage that makes it home.",
+    "mnemonic": "**S-D-E**: *Subtract* the investment, *Discount* every flow, mind the *Exponent* $t$.",
+    "derivation": [
+     "Future value: $FV = PV(1+k)^t$.",
+     "So $PV = \\frac{FV}{(1+k)^t}$.",
+     "Apply it to every year and add up."
+    ],
+    "example": "$-100 + \\frac{110}{1.1} = 0$: a project that earns exactly the required return has an NPV of zero."
+   }
+  },
+  {
+   "id": "F-C01-02",
+   "name": "Internal rate of return (IRR)",
+   "latex": "\\sum_{t=0}^{n} \\frac{CF_t}{(1+IRR)^t} = 0",
+   "variables": [
+    {
+     "symbol": "IRR",
+     "meaning": "rate at which NPV is zero",
+     "unit": "%"
+    },
+    {
+     "symbol": "CF_t",
+     "meaning": "cash flow in year t",
+     "unit": "€"
+    }
+   ],
+   "when_to_use": "To compare a project's return with the cost of capital.",
+   "common_mistakes": [
+    "comparing the IRR of projects of different sizes"
+   ],
+   "topic": "Appraisal criteria",
+   "unit": "C01",
+   "source": "sample",
+   "memory": {
+    "intuition": "The highest financing rate the project can bear without losing money.",
+    "mnemonic": "Same as NPV, but **set to zero**.",
+    "example": "For $-100, 110$ the IRR is $10\\%$."
+   }
+  },
+  {
+   "id": "F-C01-03",
+   "name": "Interpolating the IRR",
+   "latex": "IRR \\approx k_1 + (k_2 - k_1)\\frac{NPV_1}{NPV_1 - NPV_2}",
+   "variables": [
+    {
+     "symbol": "k_1",
+     "meaning": "rate with a positive NPV",
+     "unit": "%"
+    },
+    {
+     "symbol": "k_2",
+     "meaning": "rate with a negative NPV",
+     "unit": "%"
+    }
+   ],
+   "when_to_use": "To estimate the IRR without a financial calculator.",
+   "common_mistakes": [
+    "losing the sign when $NPV_2$ is negative"
+   ],
+   "topic": "Appraisal criteria",
+   "unit": "C01",
+   "source": "sample",
+   "memory": {
+    "intuition": "Join two points of the curve with a straight line and see where it crosses zero.",
+    "mnemonic": "**Start low, walk part of the step**: $k_1$ plus the step times (NPV you had / NPV you lose).",
+    "example": "$6 + 2 \\cdot \\frac{33.03}{48.17} = 7.37\\%$."
+   }
+  }
+ ]
+}

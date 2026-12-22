@@ -8,14 +8,12 @@
 - Pair every abstract rule with a concrete example, and every formula with its meaning
   in words.
 
-## Romanian (language = "ro")
-- Natural academic Romanian, never word-for-word English. Prefer noun phrases:
-  "Actualizarea fluxurilor presupune alegerea unei rate", not "Noi actualizăm…".
-- Full diacritics with comma-below ș and ț (never ş ţ).
-- English term in parentheses on first use in each unit: "rata internă de rentabilitate (IRR)".
+## Language
 - Use the course's own notation: the student is examined in it.
-- Decimal comma in prose (30,84 lei); decimal point in LaTeX and JSON (30.84); no
-  thousands separator in JSON.
+- Decimal point in LaTeX and JSON (30.84); no thousands separator in JSON.
+- A guide in another language: translate the template headings too, write natural academic
+  prose and never word-for-word English, keep every accent, and follow that language's
+  number format in prose. Give the English term in parentheses on first use in each unit.
 
 ## Math
 - `$...$` inline, `$$...$$` display on its own lines. Define each symbol on first use.

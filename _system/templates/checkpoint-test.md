@@ -26,26 +26,26 @@
 valuable to fix: re-study those first. Then re-study every unit where you lost over 30%,
 and redo only the missed questions 2-3 days later.
 
-## Partea A · Concepts (<points>)
+## Part A · Concepts (<points>)
 <5-8 short recall and explanation questions, topics mixed.>
 A1. <question> (<points>)
 
-## Partea B · Short calculations (<points>)
+## Part B · Short calculations (<points>)
 <3-5 one- or two-step calculations with new numbers.>
 
-## Partea C · Exam-style problem (<points>)
+## Part C · Exam-style problem (<points>)
 <One multi-part problem combining at least 2 units.>
 
 ---
 
-## Barem · Answer key
+## Answer key
 > [!success]- A1
 > <answer> · Unit: C02 · Marks: <split>
 
 > [!success]- C (full solution)
 > <step-by-step solution in the seminar format>
 
-## Scorul tău · Your score
+## Your score
 | Part | Points available | Your score | Sure but wrong | Units to revisit |
 |---|---|---|---|---|
 | A | | | | |

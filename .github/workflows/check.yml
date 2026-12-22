@@ -25,4 +25,4 @@ jobs:
           cd _system/ui && npm ci && npm run build && rm -rf node_modules
           git diff --exit-code
       - name: The sample course builds
-        run: python _system/tools/guide.py export "_system/example/Investitii directe (sample)"
+        run: python _system/tools/guide.py export "_system/example/Corporate Finance (sample)"

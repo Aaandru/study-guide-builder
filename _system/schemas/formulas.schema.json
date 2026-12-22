@@ -24,7 +24,7 @@
               "properties": {
                 "symbol": {"type": "string", "description": "LaTeX symbol, e.g. CF_t"},
                 "meaning": {"type": "string"},
-                "unit": {"type": "string", "description": "e.g. lei, %, years"}
+                "unit": {"type": "string", "description": "e.g. €, %, years"}
               }
             }
           },

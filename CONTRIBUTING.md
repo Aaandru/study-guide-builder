@@ -25,7 +25,7 @@ A check on GitHub runs after the upload, so it can't take a leak back. Turn on t
 - `_system/tools/guide.py`: everything mechanical. Standard library only.
 - `_system/app/app.js`: the practice app. `_system/ui/`: its interface components; see the README there to rebuild.
 
-Test with `python _system/tools/guide.py export "_system/example/Investitii directe (sample)"`.
+Test with `python _system/tools/guide.py export "_system/example/Corporate Finance (sample)"`.
 
 By contributing you agree that your work is published under the MIT licence, and that it is yours to give. Only bring in
 code whose licence allows republishing, and add it to `THIRD_PARTY.md`.

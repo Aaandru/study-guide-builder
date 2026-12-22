@@ -1,0 +1,177 @@
+{
+ "unit": "C01",
+ "items": [
+  {
+   "id": "Q-C01-F01",
+   "kind": "feynman",
+   "unit": "C01",
+   "concept": "Why we discount cash flows",
+   "persona": "a first-year student who thinks money has the same value at any time",
+   "student_prompt": "Why do we have to discount? Isn't €400 in three years still €400?",
+   "must_cover": [
+    "today's money can be invested and earns a return",
+    "the cost of capital is an opportunity cost",
+    "the further away a cash flow is, the less it is worth today"
+   ],
+   "misconceptions": [
+    {
+     "claim": "We only discount because of inflation.",
+     "correction": "We would discount without inflation too: the opportunity cost exists at constant prices."
+    }
+   ],
+   "follow_ups": [
+    "What happens to NPV if k rises?"
+   ],
+   "difficulty": 1,
+   "source": "sample"
+  },
+  {
+   "id": "Q-C01-M01",
+   "kind": "mcq",
+   "unit": "C01",
+   "question": "A project has NPV = −15 at $k = 8\\%$. What can you say about its IRR?",
+   "options": [
+    "IRR < 8%",
+    "IRR > 8%",
+    "IRR = 8%",
+    "Nothing at all"
+   ],
+   "correct": 0,
+   "explanation": "NPV falls as the rate rises. If NPV is already negative at 8%, it reaches zero at a **lower** rate, so IRR < 8%. \"IRR > 8%\" would need a positive NPV at 8%.",
+   "difficulty": 1,
+   "source": "sample"
+  },
+  {
+   "id": "Q-C01-M02",
+   "kind": "mcq",
+   "unit": "C01",
+   "question": "What does NPV > 0 mean economically?",
+   "options": [
+    "The project creates value beyond the required return",
+    "The project earns back its investment",
+    "The cash flows add up to more than the investment",
+    "The IRR is positive"
+   ],
+   "correct": 0,
+   "explanation": "After paying for the capital at $k$, a surplus is left. The other options ignore the cost of capital.",
+   "difficulty": 1,
+   "source": "sample"
+  },
+  {
+   "id": "Q-C01-D01",
+   "kind": "formula_drill",
+   "unit": "C01",
+   "formula_id": "F-C01-01",
+   "drill_type": "apply",
+   "student_prompt": "An investment of €1,000 is followed by three equal yearly cash flows. Find the NPV, with 2 decimals.",
+   "numeric": {
+    "inputs": {
+     "i0": 1000,
+     "cf": 400,
+     "k": 0.08
+    },
+    "answer": 30.84,
+    "tolerance": 0.01,
+    "expr": "-i0 + cf/(1+k) + cf/(1+k)**2 + cf/(1+k)**3"
+   },
+   "difficulty": 1,
+   "source": "sample"
+  },
+  {
+   "id": "Q-C01-D02",
+   "kind": "formula_drill",
+   "unit": "C01",
+   "formula_id": "F-C01-02",
+   "drill_type": "apply",
+   "student_prompt": "You pay i0 today and receive cf in one year. Find the IRR, in percent.",
+   "numeric": {
+    "inputs": {
+     "i0": 100,
+     "cf": 110
+    },
+    "answer": 10,
+    "tolerance": 0.01,
+    "expr": "(cf/i0 - 1)*100"
+   },
+   "difficulty": 1,
+   "source": "sample"
+  },
+  {
+   "id": "Q-C01-D03",
+   "kind": "formula_drill",
+   "unit": "C01",
+   "formula_id": "F-C01-03",
+   "drill_type": "apply",
+   "student_prompt": "NPV is positive at the first rate and negative at the second. Estimate the IRR, in percent, with 2 decimals.",
+   "numeric": {
+    "inputs": {
+     "k1": 10,
+     "k2": 12,
+     "npv1": 66.53,
+     "npv2": -19.07
+    },
+    "answer": 11.55,
+    "tolerance": 0.01,
+    "expr": "k1 + (k2 - k1)*npv1/(npv1 - npv2)"
+   },
+   "difficulty": 1,
+   "source": "sample"
+  },
+  {
+   "id": "Q-C01-F02",
+   "kind": "feynman",
+   "unit": "C01",
+   "concept": "When NPV and IRR disagree",
+   "persona": "a student who thinks the highest percentage always wins",
+   "student_prompt": "One project has an IRR of 20% and the other 15%. Isn't it obvious that I pick the first?",
+   "must_cover": [
+    "NPV measures value in money, IRR a percentage",
+    "IRR can misrank mutually exclusive projects of different sizes",
+    "between exclusive projects, follow NPV"
+   ],
+   "misconceptions": [
+    {
+     "claim": "A higher IRR always means more money.",
+     "correction": "A small project with a high IRR can create less value than a large one with a lower IRR."
+    }
+   ],
+   "follow_ups": [
+    "What does IRR assume about reinvesting the cash flows?"
+   ],
+   "difficulty": 2,
+   "source": "sample"
+  },
+  {
+   "id": "Q-C01-R01",
+   "kind": "recall",
+   "unit": "C01",
+   "front": "What is the NPV rule for an independent project?",
+   "back": "Accept if NPV > 0, reject if NPV < 0.",
+   "source": "sample"
+  },
+  {
+   "id": "Q-C01-R02",
+   "kind": "recall",
+   "unit": "C01",
+   "front": "Define the IRR.",
+   "back": "The discount rate at which NPV = 0.",
+   "source": "sample"
+  },
+  {
+   "id": "Q-C01-R03",
+   "kind": "recall",
+   "unit": "C01",
+   "front": "Why is $CF_0$ not discounted?",
+   "back": "It happens at time 0: $(1+k)^0 = 1$.",
+   "source": "sample"
+  },
+  {
+   "id": "Q-C01-R04",
+   "kind": "recall",
+   "unit": "C01",
+   "front": "When do you trust NPV over IRR?",
+   "back": "With mutually exclusive projects, above all when their sizes differ.",
+   "source": "sample"
+  }
+ ]
+}

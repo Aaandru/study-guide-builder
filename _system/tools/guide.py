@@ -73,7 +73,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-try:  # Romanian diacritics on Windows consoles
+try:  # accented letters on Windows consoles
     sys.stdout.reconfigure(encoding="utf-8")
 except Exception:
     pass
@@ -279,7 +279,7 @@ TOKENS_PER_PDF_PAGE = 2500      # typical cost when a model reads a PDF page dir
 
 
 def est_tokens(chars: int) -> int:
-    return int(chars / 3.5)     # Romanian/English mix; a little above the English 4 chars/token
+    return int(chars / 3.5)     # a little above the English 4 chars/token, for other languages
 
 
 def load_pdf_reader():
@@ -2235,7 +2235,7 @@ def cmd_pages(course_dir: Path, extra=()) -> int:
 
 
 def formula_labels(plan) -> dict:
-    ro = plan.get("language", "ro") == "ro"
+    ro = plan.get("language", "en") == "ro"
     return {
         "title": "Fișă de formule" if ro else "Formula cheatsheet",
         "pre": "Formule pentru" if ro else "Formulas for",
@@ -2498,7 +2498,7 @@ def cmd_pdf(course_dir: Path, md_path: Path = None, out: Path = None, title: str
     build = gdir / "_build" / "pdf"
     copy_assets(build)
     shutil.copy2(SYSTEM_DIR / "pdf" / "print.css", build / "assets" / "print.css")
-    lang = plan.get("language", "ro")
+    lang = plan.get("language", "en")
     html = (SYSTEM_DIR / "pdf" / "print.html").read_text(encoding="utf-8")
     html = (html.replace("__LANG__", lang)
                 .replace("__MODE__", mode)
@@ -2576,7 +2576,7 @@ def course_app_data(course_dir: Path) -> dict:
             exam_date = e.get("date")
     return {
         "course": course,
-        "language": plan.get("language", "ro"),
+        "language": plan.get("language", "en"),
         "generated": datetime.date.today().isoformat(),
         "units": units,
         "formulas": fdata.get("formulas", []),
@@ -2749,7 +2749,7 @@ def main() -> int:
     parser.add_argument("command", choices=["status", "next", "set-status", "finish", "validate", "pages", "cheatsheet", "assemble", "pdf", "app",
                                             "export", "merge", "extract", "usage", "sync-agents",
                                             "commit", "weak", "review-pdf", "hub", "open", "desktop-build", "schedule", "serve", "digest", "judge", "coverage"])
-    parser.add_argument("course_dir", nargs="?", help='e.g. "Courses/Investitii directe" (not needed for sync-agents, hub, open, desktop-build, schedule, serve)')
+    parser.add_argument("course_dir", nargs="?", help='e.g. "Courses/Finance" (not needed for sync-agents, hub, open, desktop-build, schedule, serve)')
     parser.add_argument("extra", nargs="*", help="set-status: ID status; finish/validate/pages: ID; commit: message; weak: progress file; review-pdf: R1; digest: unit IDs or all; serve: [port] [--open]")
     parser.add_argument("--unit", help="Filter validate/pages output to one unit ID")
     args = parser.parse_args()

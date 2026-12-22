@@ -1,0 +1,135 @@
+{
+ "unit": "C02",
+ "items": [
+  {
+   "id": "Q-C02-M01",
+   "kind": "mcq",
+   "unit": "C02",
+   "question": "$E = 600$, $D = 400$, $r_e = 12\\%$, $r_d = 6\\%$, $T = 25\\%$. What is the WACC?",
+   "options": [
+    "9.0%",
+    "9.6%",
+    "8.4%",
+    "10.2%"
+   ],
+   "correct": 0,
+   "explanation": "$0.6 \\cdot 12\\% + 0.4 \\cdot 6\\% \\cdot 0.75 = 9\\%$. 9.6% forgets the tax shield.",
+   "difficulty": 2,
+   "source": "sample"
+  },
+  {
+   "id": "Q-C02-M02",
+   "kind": "mcq",
+   "unit": "C02",
+   "question": "Which weights belong in the WACC?",
+   "options": [
+    "Market values",
+    "Book values",
+    "Equal weights",
+    "Historical cost"
+   ],
+   "correct": 0,
+   "explanation": "Investors price their capital at what it is worth now, so market values are used.",
+   "difficulty": 1,
+   "source": "sample"
+  },
+  {
+   "id": "Q-C02-D01",
+   "kind": "formula_drill",
+   "unit": "C02",
+   "formula_id": "F-C02-01",
+   "drill_type": "apply",
+   "student_prompt": "Find the cost of equity, in percent.",
+   "numeric": {
+    "inputs": {
+     "rf": 4,
+     "beta": 1.2,
+     "mrp": 6
+    },
+    "answer": 11.2,
+    "tolerance": 0.01,
+    "expr": "rf + beta*mrp"
+   },
+   "difficulty": 1,
+   "source": "sample"
+  },
+  {
+   "id": "Q-C02-D02",
+   "kind": "formula_drill",
+   "unit": "C02",
+   "formula_id": "F-C02-02",
+   "drill_type": "apply",
+   "student_prompt": "Find the WACC, in percent.",
+   "numeric": {
+    "inputs": {
+     "e": 600,
+     "d": 400,
+     "re": 12,
+     "rd": 6,
+     "t": 0.25
+    },
+    "answer": 9,
+    "tolerance": 0.01,
+    "expr": "e/(e+d)*re + d/(e+d)*rd*(1-t)"
+   },
+   "difficulty": 1,
+   "source": "sample"
+  },
+  {
+   "id": "Q-C02-R01",
+   "kind": "recall",
+   "unit": "C02",
+   "front": "Why is the cost of debt multiplied by $(1 - T)$?",
+   "back": "Interest is deductible, so part of it comes back as lower tax.",
+   "source": "sample"
+  },
+  {
+   "id": "Q-C02-R02",
+   "kind": "recall",
+   "unit": "C02",
+   "front": "What do shareholders ask for under CAPM?",
+   "back": "The risk-free rate plus beta times the market premium.",
+   "source": "sample"
+  },
+  {
+   "id": "Q-C02-R03",
+   "kind": "recall",
+   "unit": "C02",
+   "front": "When can you use the WACC to discount a project?",
+   "back": "When the project is as risky as the company itself.",
+   "source": "sample"
+  },
+  {
+   "id": "Q-C02-R04",
+   "kind": "recall",
+   "unit": "C02",
+   "front": "Which mistake makes the WACC too high?",
+   "back": "Leaving out the tax shield on debt.",
+   "source": "sample"
+  },
+  {
+   "id": "Q-C02-F01",
+   "kind": "feynman",
+   "unit": "C02",
+   "concept": "Why the cost of capital is an average",
+   "persona": "a student who thinks the loan rate is the cost of capital",
+   "student_prompt": "The bank charges 6%. Why isn't 6% our cost of capital?",
+   "must_cover": [
+    "shareholders want a return too",
+    "each source is weighted by its market value",
+    "interest lowers the tax bill"
+   ],
+   "misconceptions": [
+    {
+     "claim": "Equity is free because it has no interest.",
+     "correction": "Shareholders could invest elsewhere at the same risk, so their money has a price."
+    }
+   ],
+   "follow_ups": [
+    "What happens to the WACC if the tax rate falls?"
+   ],
+   "difficulty": 2,
+   "source": "sample"
+  }
+ ]
+}

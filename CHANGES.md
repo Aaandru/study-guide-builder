@@ -1,5 +1,8 @@
 # Changes
 
+## 1.2: English by default
+- The sample course, the templates and the examples are now in English. Guides are still written in your files' language.
+
 ## 1.1: the kit picks its own agents
 - Every study skill starts the right agent for each job, each on a model that suits it. You only type the command.
   New agents: `course-planner`, `guide-auditor` and `review-writer`. `/study-next` now uses `chapter-writer` too.

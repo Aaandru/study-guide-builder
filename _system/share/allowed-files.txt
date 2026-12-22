@@ -61,16 +61,22 @@ _system/app/ui.js
 _system/desktop/app_host.py
 _system/desktop/app_icon.ico  sha256:d40f6fd5a8799fcaf0497bad55ac7accd467653f34cdde3dfa60a0a31ccbf3d1
 _system/desktop/make_icon.py
-_system/example/Investitii directe (sample)/_guide/bank/C01.json
-_system/example/Investitii directe (sample)/_guide/bank/S01.json
-_system/example/Investitii directe (sample)/_guide/cheatsheet.md
-_system/example/Investitii directe (sample)/_guide/exam-traps.md
-_system/example/Investitii directe (sample)/_guide/exam_model.md
-_system/example/Investitii directe (sample)/_guide/formulas/C01.json
-_system/example/Investitii directe (sample)/_guide/plan.json
-_system/example/Investitii directe (sample)/_guide/tests/T1.md
-_system/example/Investitii directe (sample)/_guide/units/C01-van-rir.md
-_system/example/Investitii directe (sample)/_guide/units/S01-aplicatii-van-rir.md
+_system/example/Corporate Finance (sample)/_guide/bank/C01.json
+_system/example/Corporate Finance (sample)/_guide/bank/C02.json
+_system/example/Corporate Finance (sample)/_guide/bank/C03.json
+_system/example/Corporate Finance (sample)/_guide/bank/S01.json
+_system/example/Corporate Finance (sample)/_guide/cheatsheet.md
+_system/example/Corporate Finance (sample)/_guide/exam-traps.md
+_system/example/Corporate Finance (sample)/_guide/exam_model.md
+_system/example/Corporate Finance (sample)/_guide/formulas/C01.json
+_system/example/Corporate Finance (sample)/_guide/formulas/C02.json
+_system/example/Corporate Finance (sample)/_guide/formulas/C03.json
+_system/example/Corporate Finance (sample)/_guide/plan.json
+_system/example/Corporate Finance (sample)/_guide/tests/T1.md
+_system/example/Corporate Finance (sample)/_guide/units/C01.md
+_system/example/Corporate Finance (sample)/_guide/units/C02.md
+_system/example/Corporate Finance (sample)/_guide/units/C03.md
+_system/example/Corporate Finance (sample)/_guide/units/S01.md
 _system/lib/mdrender.js
 _system/pdf/print.css
 _system/pdf/print.html
@@ -138,11 +144,11 @@ _system/vendor/katex/katex.min.css
 _system/vendor/katex/katex.min.js
 _system/vendor/marked/LICENSE.md
 _system/vendor/marked/marked.min.js
-docs/images/app.png  sha256:d1c146629b29237707b7cf2a4ec32ba1d93b38beaa802cd4d542680023d6608d
-docs/images/chapters.png  sha256:74dbb765875eca3595b28557e179bd6500a76a073ea6fec1823b6eec77c795a0
-docs/images/cover.png  sha256:7d7e9098764634ecee0dc79f1617f07b3b982997a91d7d3e8198bf0fa1085b39
-docs/images/flashcards.png  sha256:ab8d6b0c1e38f1b2b5c705a3288932e4b8680b08d66e209e5162e675897dfec4
-docs/images/formulas.png  sha256:09dd02d7d17a06f16f6186ad4b5190f837356943eaca3c6dd498ec4390deff95
-docs/images/pdf.png  sha256:79af968db0b477f1c9ac1e3b8ff89957ce7c3f31b75756bbc6651268322b1fbd
-docs/images/test.png  sha256:df814f2799d645c34025b8446ca6e5054dab9430a0921d390898d4000c69fc4b
+docs/images/app.png  sha256:0b1194c12c95d66596bc55373b5a10ac2005e9f1356b16aae8cfedd403d9fc44
+docs/images/chapters.png  sha256:a61dc9dd14485fd576b37a3d53bab17679f0cc553d86a376ab172d5d7d72876b
+docs/images/cover.png  sha256:16fff33e38e4825e13181fc1bd83cb710ff4b7791bf7df0b93909562392672f8
+docs/images/flashcards.png  sha256:d47efe3bdf6f17efc91386fb2511ccfc9c7b01829d8b73a5d3c7acde39b87619
+docs/images/formulas.png  sha256:5813bd9ca2d8021ea5280762a30452f43baf8ee15f447a1ef3d2577fb0cbafae
+docs/images/pdf.png  sha256:88ba32194156e52133903a9559aaa6c8dfe213cf2eba12d5a8e8fa82126172b4
+docs/images/test.png  sha256:86bc51cc386986747b88b703cd97c1e52861fc7e65601c8de09db2746bf248d1
 planner/exams.example.json
