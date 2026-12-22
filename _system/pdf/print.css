@@ -30,7 +30,7 @@ th { background: #e9eef4; }
 code { font-family: "Consolas", "Courier New", monospace; font-size: 9pt; background: #f1f3f5; padding: 0 1mm; border-radius: 2px; }
 pre { background: #f1f3f5; padding: 2.5mm; border-radius: 3px; overflow: hidden; white-space: pre-wrap; font-size: 8.8pt; break-inside: avoid; }
 pre code { background: none; padding: 0; }
-.math-display { margin: 2mm 0 3mm; overflow: hidden; break-inside: avoid; }
+.math-display { margin: 2mm 0 3mm; display: flow-root; break-inside: avoid; }   /* not overflow: hidden, it cuts the tops of fractions */
 .katex-display { margin: 0; }
 .katex { font-size: 1.05em; }
 

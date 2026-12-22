@@ -1040,23 +1040,28 @@ def git_commit(paths, message: str) -> str:
     subprocess.run(run + ["add", "-A", "--"] + [str(x) for x in paths], capture_output=True)
     r = subprocess.run(run + ["commit", "-m", message], capture_output=True, text=True)
     out = (r.stdout or "") + (r.stderr or "")
+    if r.returncode and ("tell me who you are" in out.lower() or "user.email" in out):
+        # Git has no name on this computer. Save points stay on it, so sign them with the kit's name, in this repository only.
+        for key, value in (("user.name", "Study Guides"), ("user.email", "study-guides@localhost")):
+            subprocess.run(run + ["config", key, value], capture_output=True)
+        r = subprocess.run(run + ["commit", "-m", message], capture_output=True, text=True)
+        out = (r.stdout or "") + (r.stderr or "")
     if r.returncode == 0:
         return f"saved: {message}  (undo with: git --git-dir=Courses/.savepoints revert HEAD)"
     if "nothing to commit" in out or "nothing added" in out or "no changes added" in out:
         return "nothing new to save"
-    if "tell me who you are" in out.lower() or "user.email" in out:
-        return ('git needs your name once. Run: git config --global user.name "Your Name" '
-                'and git config --global user.email "you@example.com", then try again')
     return "git commit failed: " + out.strip()[:300]
 
 
 def cmd_commit(course_dir: Path, extra=()) -> int:
+    """Returns 1 when nothing could be saved, so a missing undo point is noticed."""
     msg = " ".join(extra).strip() or "study guide update"
     paths = [guide_dir(course_dir)]
     if (WORKSPACE / "planner").exists():
         paths.append(WORKSPACE / "planner")
-    print(git_commit(paths, f"{course_dir.name}: {msg}"))
-    return 0
+    result = git_commit(paths, f"{course_dir.name}: {msg}")
+    print(result)
+    return 0 if result.startswith(("saved:", "nothing new")) else 1
 
 
 # ---------- weak points from the app's exported progress ----------
@@ -2245,7 +2250,8 @@ def cmd_finish(course_dir: Path, extra=()) -> int:
               f"never solved steps, and run finish again. If nothing can go, accept the length: finish \"{course_dir}\" {uid} --over")
         return 1
     cmd_set_status(course_dir, extra=[uid, "done"])
-    cmd_commit(course_dir, extra=[uid, "done"])
+    if cmd_commit(course_dir, extra=[uid, "done"]):
+        print(f"WARNING {uid} is done, but it has no undo point (reason above). Tell the student.")
     nxt = next((x for x in items if str(x.get("id", "")).upper() != uid and x.get("status") != "done"), None)
     print(f"Next: {nxt['id']} - {nxt.get('title', '')}" if nxt else "All items done -> run guide.py export")
     return 0

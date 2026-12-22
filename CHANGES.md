@@ -1,5 +1,9 @@
 # Changes
 
+## 1.4.2: whole fractions and undo points that are always saved
+- The tops of displayed fractions are no longer slightly cut off in the PDF. Run export again to fix older guides.
+- A chapter gets its undo point even when Git has no name set. If one can't be saved, `finish` and `commit` say so.
+
 ## 1.4.1: setup steps that work on a clean computer
 - The kit needs Python 3.10 or newer. The README said 3.8, but older versions stop with an error.
 - The README has setup steps for Ubuntu, Debian and Mac, where `python` or `pip install` often fails. Git ignores the

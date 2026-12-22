@@ -265,8 +265,7 @@ It exists only on your computer and is created the first time.
 - **To undo the last chapter:** `git --git-dir=Courses/.savepoints revert HEAD`, or ask the agent to "undo the last chapter".
 - **To see the history:** `git --git-dir=Courses/.savepoints log --oneline`.
 - Your guides are made from your professors' material, so never push that repository anywhere public.
-- The first time, Git may ask for your name: run `git config --global user.name "Your Name"` and
-  `git config --global user.email "you@example.com"`.
+- If Git has no name set on your computer, the kit signs these save points as "Study Guides".
 
 ## Saving tokens (and your usage limits)
 
