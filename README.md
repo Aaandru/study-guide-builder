@@ -1,5 +1,7 @@
 # Study Guide Builder
 
+![Study Guide Builder: your lecture files in, a study guide and a practice app out](docs/images/cover.png)
+
 > **Keep course files out of this repository.** Slides, textbooks, exams, and the guides made from them belong to your
 > professors and publishers. Everything in `Courses/` stays on your computer: Git ignores it, and a
 > [leak check](CONTRIBUTING.md#the-leak-check) blocks it if it slips through.
@@ -18,6 +20,25 @@ This workspace turns your lecture and seminar files into three things for each c
    - **Formula memory:** each formula has several memory aids, and the app learns which
      kind works for you.
 3. **The chapters as Markdown** for Obsidian, which you can edit.
+
+## What it looks like
+
+**The study guide PDF:** contents, a chapter, its worked examples with the answers at the end, and a seminar.
+
+![Four pages of a study guide PDF: the contents, a lecture chapter, worked examples and a solved seminar](docs/images/pdf.png)
+
+**The practice app,** on a computer and at phone size, in light and dark.
+
+![The practice app's dashboard with a readiness score, and a solved question at phone size](docs/images/app.png)
+
+| | |
+|---|---|
+| **Read a chapter and practise it** ![Study Track page with the chapter list and notes](docs/images/chapters.png) | **Timed tests** ![A timed test question with four options](docs/images/test.png) |
+| **Flashcards with spaced repetition** ![A flashcard asking for a formula, with the answer shown](docs/images/flashcards.png) | **Formulas with memory aids** ![The page of one formula](docs/images/formulas.png) |
+
+The pictures show a small made-up course in English with example progress. No real course is in them.
+
+## Which AI agents it works with
 
 It works with any AI agent that can read a project folder, and with chat apps:
 

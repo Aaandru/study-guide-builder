@@ -125,4 +125,11 @@ _system/vendor/katex/katex.min.css
 _system/vendor/katex/katex.min.js
 _system/vendor/marked/LICENSE.md
 _system/vendor/marked/marked.min.js
+docs/images/app.png  sha256:d1c146629b29237707b7cf2a4ec32ba1d93b38beaa802cd4d542680023d6608d
+docs/images/chapters.png  sha256:74dbb765875eca3595b28557e179bd6500a76a073ea6fec1823b6eec77c795a0
+docs/images/cover.png  sha256:7d7e9098764634ecee0dc79f1617f07b3b982997a91d7d3e8198bf0fa1085b39
+docs/images/flashcards.png  sha256:ab8d6b0c1e38f1b2b5c705a3288932e4b8680b08d66e209e5162e675897dfec4
+docs/images/formulas.png  sha256:09dd02d7d17a06f16f6186ad4b5190f837356943eaca3c6dd498ec4390deff95
+docs/images/pdf.png  sha256:79af968db0b477f1c9ac1e3b8ff89957ce7c3f31b75756bbc6651268322b1fbd
+docs/images/test.png  sha256:df814f2799d645c34025b8446ca6e5054dab9430a0921d390898d4000c69fc4b
 planner/exams.example.json

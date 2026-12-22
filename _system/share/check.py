@@ -22,7 +22,8 @@ MAX_BYTES = 1_000_000
 BANNED = re.compile(
     r"^(Courses|_hub|_backups)/(?!README\.md$)|^planner/(?!exams\.example\.json$)|(^|/)(_text|_build|progress|review|kobra|node_modules|__pycache__)/"
     r"|(^|/)(\.env[^/]*|settings\.local\.json|\.private-words\.txt|weak-points\.md|progress[^/]*\.json)$"
-    r"|\.(pdf|pptx?|docx?|xlsx?|zip|rar|7z|tar|tgz|exe|lnk|db|sqlite3?|db-wal|db-shm|pem|key|pyc|png|jpe?g|gif|mp4)$", re.I)
+    r"|\.(pdf|pptx?|docx?|xlsx?|zip|rar|7z|tar|tgz|exe|lnk|db|sqlite3?|db-wal|db-shm|pem|key|pyc|jpe?g|gif|mp4)$"
+    r"|^(?!docs/images/).*\.png$", re.I)     # pictures for the README, made from the sample course only
 PRIVATE = {
     "an email address": re.compile(r"[\w.+-]+@(?:[a-z0-9-]+\.)+[a-z]{2,}", re.I),
     "a personal folder path": re.compile(r"(?:[a-z]:[\\/]+Users[\\/]+|/Users/|/home/)[\w.-]+", re.I),

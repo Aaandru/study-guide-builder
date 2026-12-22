@@ -14,7 +14,9 @@ set in Git. GitHub can give you a private address: Settings → Emails → "Keep
 ## The leak check
 `python _system/share/check.py` runs before each commit and push, and on every pull request. It lets a file in only if
 `_system/share/allowed-files.txt` lists it and it holds no email address, personal folder path or key. If you add a file,
-add its line there. PDFs, slides, databases and programs are always refused. You can list words of your own, such as your
+add its line there. PDFs, slides, databases and programs are always refused.
+Pictures are allowed only as PNG files in `docs/images/`, and only of a made-up course, never of a real one.
+ You can list words of your own, such as your
 name, in `.private-words.txt`; Git ignores that file.
 
 A check on GitHub runs after the upload, so it can't take a leak back. Turn on the local one.
