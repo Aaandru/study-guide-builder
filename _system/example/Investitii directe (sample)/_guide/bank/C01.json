@@ -1,0 +1,181 @@
+{
+ "unit": "C01",
+ "items": [
+  {
+   "id": "Q-C01-F01",
+   "kind": "feynman",
+   "unit": "C01",
+   "concept": "De ce actualizăm fluxurile de numerar",
+   "persona": "student în anul I care crede că banii au aceeași valoare oricând",
+   "student_prompt": "De ce trebuie să actualizăm fluxurile? 400 de lei peste trei ani nu sunt tot 400 de lei?",
+   "must_cover": [
+    "banii de azi pot fi investiți și produc randament",
+    "costul capitalului este costul de oportunitate",
+    "un flux viitor valorează azi mai puțin, cu atât mai puțin cu cât e mai îndepărtat"
+   ],
+   "misconceptions": [
+    {
+     "claim": "Actualizăm doar din cauza inflației.",
+     "correction": "Actualizăm și fără inflație: costul de oportunitate există chiar și la prețuri constante."
+    }
+   ],
+   "follow_ups": [
+    "Ce se întâmplă cu VAN dacă k crește?",
+    "De ce investiția din anul 0 nu se actualizează?"
+   ],
+   "difficulty": 1,
+   "source": "sample"
+  },
+  {
+   "id": "Q-C01-F02",
+   "kind": "feynman",
+   "unit": "C01",
+   "concept": "Când VAN și RIR se contrazic",
+   "persona": "student care crede că procentul cel mai mare câștigă mereu",
+   "student_prompt": "Dacă un proiect are RIR 20% și altul 15%, nu e evident că-l aleg pe primul?",
+   "must_cover": [
+    "VAN măsoară valoarea creată în lei, RIR un procent",
+    "la proiecte mutual exclusive de mărimi diferite RIR poate clasa greșit",
+    "decizia corectă între proiecte exclusive urmează VAN"
+   ],
+   "misconceptions": [
+    {
+     "claim": "RIR mai mare înseamnă mereu mai mulți bani.",
+     "correction": "Un proiect mic cu RIR mare poate crea mai puțină valoare absolută decât unul mare cu RIR mai mic."
+    }
+   ],
+   "follow_ups": [
+    "Ce presupune RIR despre reinvestirea fluxurilor?"
+   ],
+   "difficulty": 2,
+   "source": "sample"
+  },
+  {
+   "id": "Q-C01-D01",
+   "kind": "formula_drill",
+   "unit": "C01",
+   "formula_id": "F-C01-01",
+   "drill_type": "apply",
+   "student_prompt": "Calculează VAN pentru o investiție de 1.000 lei urmată de trei fluxuri anuale egale $CF$, la rata $k$. Valorile $CF$ și $k$ sunt afișate dedesubt. Răspunde în lei, cu 2 zecimale.",
+   "numeric": {
+    "inputs": {
+     "i0": 1000,
+     "cf": 400,
+     "k": 0.08
+    },
+    "answer": 30.84,
+    "tolerance": 0.01,
+    "expr": "-i0 + cf/(1+k) + cf/(1+k)**2 + cf/(1+k)**3",
+    "vary": {
+     "cf": [
+      300,
+      550,
+      10
+     ],
+     "k": [
+      0.04,
+      0.14,
+      0.01
+     ]
+    }
+   },
+   "difficulty": 1,
+   "source": "sample"
+  },
+  {
+   "id": "Q-C01-D02",
+   "kind": "formula_drill",
+   "unit": "C01",
+   "formula_id": "F-C01-02",
+   "drill_type": "intuition",
+   "student_prompt": "Explică-mi, fără formule, ce înseamnă RIR.",
+   "expected_answer": "Rata de actualizare la care proiectul doar își recuperează costul: VAN = 0. Peste ea proiectul distruge valoare.",
+   "difficulty": 1,
+   "source": "sample"
+  },
+  {
+   "id": "Q-C01-D03",
+   "kind": "formula_drill",
+   "unit": "C01",
+   "formula_id": "F-C01-03",
+   "drill_type": "apply",
+   "student_prompt": "Estimează RIR: VAN(10%) = 66,53, VAN(12%) = −19,07. Răspunde în procente.",
+   "numeric": {
+    "inputs": {
+     "k1": 10,
+     "k2": 12,
+     "van1": 66.53,
+     "van2": -19.07
+    },
+    "answer": 11.55,
+    "tolerance": 0.02
+   },
+   "difficulty": 2,
+   "source": "sample"
+  },
+  {
+   "id": "Q-C01-M01",
+   "kind": "mcq",
+   "unit": "C01",
+   "question": "Un proiect are VAN = −15 lei la $k = 8\\%$. Ce se poate spune despre RIR?",
+   "options": [
+    "RIR < 8%",
+    "RIR > 8%",
+    "RIR = 8%",
+    "Nu se poate spune nimic"
+   ],
+   "correct": 0,
+   "explanation": "VAN scade când rata crește. Dacă la 8% VAN este deja negativ, zero se atinge la o rată **mai mică**, deci RIR < 8%. «RIR > 8%» ar cere VAN pozitiv la 8%, iar «nu se poate spune nimic» ignoră monotonia VAN pentru un proiect convențional.",
+   "difficulty": 1,
+   "source": "sample"
+  },
+  {
+   "id": "Q-C01-M02",
+   "kind": "mcq",
+   "unit": "C01",
+   "question": "Ce reprezintă economic VAN > 0?",
+   "options": [
+    "Proiectul creează valoare peste rentabilitatea cerută",
+    "Proiectul își recuperează investiția",
+    "Fluxurile însumate depășesc investiția",
+    "RIR este pozitivă"
+   ],
+   "correct": 0,
+   "explanation": "VAN > 0 înseamnă că, după remunerarea capitalului la $k$, rămâne un surplus. Recuperarea investiției sau suma neactualizată a fluxurilor nu țin cont de costul capitalului, iar o RIR pozitivă poate fi totuși sub $k$.",
+   "difficulty": 1,
+   "source": "sample"
+  },
+  {
+   "id": "Q-C01-R01",
+   "kind": "recall",
+   "unit": "C01",
+   "front": "Regula de decizie VAN pentru un proiect independent?",
+   "back": "Acceptă dacă VAN > 0, respinge dacă VAN < 0.",
+   "source": "sample"
+  },
+  {
+   "id": "Q-C01-R02",
+   "kind": "recall",
+   "unit": "C01",
+   "front": "Definiția RIR?",
+   "back": "Rata de actualizare la care VAN = 0.",
+   "source": "sample"
+  },
+  {
+   "id": "Q-C01-R03",
+   "kind": "recall",
+   "unit": "C01",
+   "front": "De ce nu se actualizează $CF_0$?",
+   "back": "Are loc la momentul 0: $(1+k)^0 = 1$.",
+   "source": "sample"
+  },
+  {
+   "id": "Q-C01-R04",
+   "kind": "recall",
+   "unit": "C01",
+   "front": "Când preferi VAN în locul RIR?",
+   "back": "La proiecte mutual exclusive, mai ales de mărimi diferite.",
+   "source": "sample"
+  }
+ ]
+}

@@ -1,0 +1,2079 @@
+/* Study Guides practice app: interface and learning engine.
+   One offline engine for every course; content comes from data.js (window.APP_DATA), built by `guide.py app` / `guide.py hub`.
+   Compatible with file:// and http://127.0.0.1. Progress stays in localStorage (`studyapp:v1:<course>`). */
+(function () {
+  "use strict";
+  var RAW = window.APP_DATA;
+  if (!RAW) {
+    document.getElementById("view").innerHTML = '<div class="card"><p>data.js is missing. Rebuild the app with <code>guide.py app</code>.</p></div>';
+    return;
+  }
+
+  var DAY = 86400000;
+  var HUB = !!RAW.hub;
+  var COURSES = HUB ? RAW.courses : [RAW];
+  var ALL = false;
+  var CI = 0, D = COURSES[0], KEY = "", S = null, TIMER = null, KEY_HANDLER = null;
+  var SETKEY = "studyapp:v1:settings";
+  var THEMEKEY = "studyapp:v1:theme";
+  var LEECH = 4;
+  var TECHNIQUES = {
+    intuition: "Intuition / story",
+    mnemonic: "Mnemonic",
+    derivation: "Derive it",
+    chunks: "Break it into parts",
+    example: "Tiny worked example"
+  };
+  var SET = loadSettings();
+
+  var TRACK_STATE = { unitId: "", type: "all", diff: "all", status: "all", showNotes: true, results: {}, drafts: {}, orders: {}, draws: {} };
+  var ARENA = {
+    phase: "lobby", // "lobby" | "running" | "review"
+    config: { mode: "quick_sprint", difficulty: "mix", qtype: "all", units: [], count: 8, mins: 10, weakFirst: true },
+    session: null, // { title, sub, mode, difficulty, totalSec, endMs, startedMs, questions, answers, sure, revealed, isRelearn }
+    currentIndex: 0,
+    reviewResult: null,
+    timerId: null
+  };
+
+  // ---------- desktop SQLite bridge ----------
+  var DESKTOP = (window.DESKTOP_BOOT && window.DESKTOP_BOOT.desktop) ? window.DESKTOP_BOOT : null;
+  var _dirtyCourses = {}, _saveTimers = {}, _settingsTimer = null;
+
+  function desktopPost(path, payload, keepalive) {
+    if (!DESKTOP) return Promise.resolve({ ok: false });
+    return fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-App-Token": DESKTOP.token },
+      body: JSON.stringify(payload || {}),
+      keepalive: !!keepalive
+    }).then(function (r) { return r.json(); });
+  }
+  function desktopCourseMeta(name) {
+    if (!DESKTOP || !DESKTOP.workspaceCourses) return null;
+    return DESKTOP.workspaceCourses.filter(function (c) { return c.name === name || c.folder === name; })[0] || null;
+  }
+  function flushDesktopCourse(courseName, useBeacon) {
+    if (!DESKTOP || !courseName) return;
+    var state = (DESKTOP.states && DESKTOP.states[courseName]) || null;
+    if (!state) return;
+    delete _dirtyCourses[courseName];
+    var payload = JSON.stringify({ course: courseName, state: state });
+    if (useBeacon && navigator.sendBeacon) {
+      navigator.sendBeacon("/api/state?token=" + encodeURIComponent(DESKTOP.token), new Blob([payload], { type: "application/json" }));
+      return;
+    }
+    desktopPost("/api/state", { course: courseName, state: state }, !!useBeacon).catch(function () {});
+  }
+  function queueDesktopSave(courseName, stateObj, newEvent) {
+    if (!DESKTOP || !courseName) return;
+    DESKTOP.states = DESKTOP.states || {};
+    DESKTOP.states[courseName] = stateObj;
+    _dirtyCourses[courseName] = true;
+    clearTimeout(_saveTimers[courseName]);
+    _saveTimers[courseName] = setTimeout(function () {
+      delete _dirtyCourses[courseName];
+      desktopPost("/api/state", { course: courseName, state: stateObj, events: newEvent ? [newEvent] : null }).catch(function () {});
+    }, 180);
+  }
+  function queueDesktopSettings(settingsObj, themeVal) {
+    if (!DESKTOP) return;
+    if (settingsObj) DESKTOP.settings = settingsObj;
+    if (themeVal) DESKTOP.theme = themeVal;
+    clearTimeout(_settingsTimer);
+    _settingsTimer = setTimeout(function () {
+      desktopPost("/api/settings", { settings: DESKTOP.settings, theme: DESKTOP.theme }).catch(function () {});
+    }, 180);
+  }
+  if (DESKTOP) {
+    window.addEventListener("beforeunload", function () {
+      Object.keys(_dirtyCourses).forEach(function (c) { flushDesktopCourse(c, true); });
+      if (DESKTOP.settings) {
+        var sp = JSON.stringify({ settings: DESKTOP.settings, theme: DESKTOP.theme });
+        if (navigator.sendBeacon) {
+          navigator.sendBeacon("/api/settings?token=" + encodeURIComponent(DESKTOP.token), new Blob([sp], { type: "application/json" }));
+        }
+      }
+    });
+  }
+
+  // ---------- storage ----------
+  function defaultSettings() {
+    return { provider: "gemini", apiKey: "", model: "gemini-2.5-flash", newPerDay: 20, retention: 0.9, coverOpts: false, sounds: false, liked: Object.keys(TECHNIQUES) };
+  }
+  function newPerDay() { return SET.newPerDay != null ? SET.newPerDay : 20; }
+  function loadSettings() {
+    var d = defaultSettings();
+    if (DESKTOP && DESKTOP.settings && typeof DESKTOP.settings === "object" && Object.keys(DESKTOP.settings).length) {
+      for (var dk in d) if (!(dk in DESKTOP.settings)) DESKTOP.settings[dk] = d[dk];
+      return Object.assign({}, d, DESKTOP.settings);
+    }
+    try {
+      var s = JSON.parse(localStorage.getItem(SETKEY));
+      if (s) {
+        for (var k in d) if (!(k in s)) s[k] = d[k];
+        if (DESKTOP) queueDesktopSettings(s, null);
+        return s;
+      }
+    } catch (e) {}
+    return d;
+  }
+  function blank() {
+    return {
+      cards: {}, mcq: {}, feynman: {}, formulas: {}, aiAids: {}, exams: [],
+      newToday: { day: "", n: 0 }, log: [],
+      completedUnits: {}, mastered: {}, testHistory: [],
+      examTarget: { date: "", label: "" }
+    };
+  }
+  function loadState(course) {
+    var b = blank();
+    if (DESKTOP && DESKTOP.states && DESKTOP.states[course] && typeof DESKTOP.states[course] === "object") {
+      var ds = Object.assign({}, DESKTOP.states[course]);
+      for (var dk in b) if (!(dk in ds)) ds[dk] = b[dk];
+      return ds;
+    }
+    try {
+      var s = JSON.parse(localStorage.getItem("studyapp:v1:" + course));
+      if (s) {
+        if (s.settings && s.settings.apiKey && !SET.apiKey) {
+          SET.apiKey = s.settings.apiKey; SET.model = s.settings.model; SET.provider = s.settings.provider || "gemini";
+          saveSettings();
+        }
+        delete s.settings;
+        for (var k in b) if (!(k in s)) s[k] = b[k];
+        if (DESKTOP) queueDesktopSave(course, s, null); // auto-migrate legacy browser progress to SQLite
+        return s;
+      }
+    } catch (e) {}
+    return b;
+  }
+  function use(i) { CI = i; D = COURSES[i]; KEY = "studyapp:v1:" + D.course; S = loadState(D.course); }
+  function saveSettings() {
+    try { localStorage.setItem(SETKEY, JSON.stringify(SET)); } catch (e) {}
+    if (DESKTOP) queueDesktopSettings(SET, null);
+  }
+  var _lastEvent = null;
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { if (!DESKTOP) toast("Could not save progress"); }
+    if (DESKTOP) { queueDesktopSave(D.course, S, _lastEvent); _lastEvent = null; }
+    saveSettings();
+  }
+  function logEvent(kind, id, ok, extra) {
+    var ev = { t: Date.now(), kind: kind, id: id, ok: ok };
+    if (extra) for (var k in extra) ev[k] = extra[k];
+    S.log.push(ev);
+    if (S.log.length > 3000) S.log = S.log.slice(-3000);
+    _lastEvent = ev;
+  }
+
+  // ---------- helpers ----------
+  var $view = document.getElementById("view");
+  function esc(s) { return MD.escapeHtml(s == null ? "" : s); }
+  function md(s) {
+    var div = document.createElement("div");
+    div.innerHTML = MD.toHtml(s || "");
+    MD.convertCallouts(div);
+    div.querySelectorAll("script,iframe,object,embed,style").forEach(function (n) { n.remove(); });
+    div.querySelectorAll("*").forEach(function (n) {
+      Array.prototype.slice.call(n.attributes).forEach(function (a) { if (/^on/i.test(a.name)) n.removeAttribute(a.name); });
+    });
+    return div.innerHTML;
+  }
+  function mdInteractive(s) {
+    var div = document.createElement("div");
+    div.innerHTML = md(s || "");
+    div.querySelectorAll(".callout-folded").forEach(function (el) {
+      var det = document.createElement("details");
+      var tClass = el.className.replace(/\bcallout-folded\b/g, "").replace(/\bcallout\b/g, "").trim();
+      det.className = "callout-details " + tClass;
+      var titleEl = el.querySelector(".callout-title");
+      var bodyEl = el.querySelector(".callout-body");
+      var sum = document.createElement("summary");
+      sum.textContent = titleEl ? titleEl.textContent : "Show answer";
+      var body = document.createElement("div");
+      body.className = "callout-body";
+      if (bodyEl) { while (bodyEl.firstChild) body.appendChild(bodyEl.firstChild); }
+      det.appendChild(sum);
+      det.appendChild(body);
+      el.replaceWith(det);
+    });
+    return div.innerHTML;
+  }
+  function mdi(s) { return md(s).replace(/^\s*<p>([\s\S]*)<\/p>\s*$/, "$1"); }
+  function tex(s, display) { return MD.renderMath(s || "", !!display); }
+  function shuffle(a) {
+    a = a.slice();
+    for (var i = a.length - 1; i > 0; i--) {
+      var j = Math.floor(Math.random() * (i + 1));
+      var t = a[i]; a[i] = a[j]; a[j] = t;
+    }
+    return a;
+  }
+  function toast(msg) {
+    if (window.StudyUI) return window.StudyUI.toast(msg);
+    var t = document.getElementById("toast");
+    t.textContent = msg; t.hidden = false;
+    clearTimeout(toast._t);
+    toast._t = setTimeout(function () { t.hidden = true; }, 2800);
+  }
+  function unitTitle(id) {
+    var u = D.units.filter(function (x) { return x.id === id; })[0];
+    return u ? u.id + " · " + u.title : id;
+  }
+  function pct(a, b) { return b ? Math.round(100 * a / b) : 0; }
+  function dayKey(ms) {
+    var d = new Date(ms);
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  }
+  function today() { return dayKey(Date.now()); }
+  function daysTo(iso) {
+    if (!iso) return null;
+    var a = String(iso).split("-").map(Number), b = today().split("-").map(Number);
+    if (a.length !== 3 || b.length !== 3 || a.some(isNaN) || b.some(isNaN)) return null;
+    return Math.round((Date.UTC(a[0], a[1] - 1, a[2]) - Date.UTC(b[0], b[1] - 1, b[2])) / DAY);
+  }
+  function formatClock(totalSeconds) {
+    var c = Math.max(0, Math.ceil(totalSeconds));
+    var h = Math.floor(c / 3600), m = Math.floor((c % 3600) / 60), s = c % 60;
+    return (h > 0 ? String(h).padStart(2, "0") + ":" : "") + String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
+  }
+  function courseMonogram(name) {
+    var clean = String(name || "SG").replace(/[^A-Za-z0-9\s]/g, " ").trim();
+    var parts = clean.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) return (parts[0][0] + parts[1][0] + (parts[2] ? parts[2][0] : "")).toUpperCase().slice(0, 3);
+    return clean.slice(0, 3).toUpperCase() || "SG";
+  }
+  function items(kind) { return D.items.filter(function (q) { return q.kind === kind; }); }
+  function formula(id) { return D.formulas.filter(function (f) { return f.id === id; })[0]; }
+  function h(html) { $view.innerHTML = html; window.scrollTo(0, 0); }
+  function on(sel, ev, fn) { $view.querySelectorAll(sel).forEach(function (el) { el.addEventListener(ev, fn); }); }
+  function getExamDate() { return (S && S.examTarget && S.examTarget.date) || (D && D.examDate) || ""; }
+  function getExamLabel() { return (S && S.examTarget && S.examTarget.label) || (D ? D.course + " Exam" : "Exam"); }
+
+  // ---------- light and dark ----------
+  // The page follows the computer until the student picks a side; the pick is remembered.
+  function startTheme() {
+    var root = document.documentElement, control = document.getElementById("theme-toggle-btn"), stored = DESKTOP ? DESKTOP.theme : "";
+    if (!stored) { try { stored = localStorage.getItem(THEMEKEY); } catch (e) {} }
+    function show(dark) {
+      root.setAttribute("data-theme", dark ? "dark" : "light");
+      control.ariaPressed = dark ? "true" : "false";
+      if (!window.StudyUI) control.firstElementChild.textContent = dark ? "☀" : "☾";   // ui.js draws its own icon
+    }
+    show(stored ? stored === "dark" : matchMedia("(prefers-color-scheme: dark)").matches);
+    control.addEventListener("click", function () {
+      var pick = root.dataset.theme === "dark" ? "light" : "dark";
+      show(pick === "dark");
+      if (DESKTOP) queueDesktopSettings(null, pick);
+      try { localStorage.setItem(THEMEKEY, pick); } catch (e) {}
+    });
+  }
+
+  // ---------- live AI (optional): Gemini, OpenAI or Anthropic ----------
+  var PROVIDERS = {
+    gemini: { label: "Google Gemini", model: "gemini-2.5-flash", where: "aistudio.google.com" },
+    openai: { label: "OpenAI", model: "gpt-4o-mini", where: "platform.openai.com" },
+    anthropic: { label: "Anthropic Claude", model: "claude-haiku-4-5", where: "console.anthropic.com" }
+  };
+  function langName(c) {
+    var l = (c || D).language;
+    return l === "ro" ? "Romanian" : l === "en" ? "English" : (l || "English");
+  }
+  function hasAI() { return !!SET.apiKey; }
+  function provider() { return PROVIDERS[SET.provider] ? SET.provider : "gemini"; }
+  function parseAiJson(txt) {
+    var s = String(txt || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+    try { return JSON.parse(s); } catch (e) {}
+    var m = s.match(/\{[\s\S]*\}/);
+    if (m) { try { return JSON.parse(m[0]); } catch (e2) {} }
+    return null;
+  }
+  function readJson(r) {
+    return r.text().then(function (t) {
+      var j; try { j = JSON.parse(t); } catch (e) { j = {}; }
+      if (!r.ok) throw new Error((j.error && (j.error.message || j.error.type)) || ("HTTP " + r.status));
+      return j;
+    });
+  }
+  function ai(system, turns, json) {
+    var p = provider(), key = SET.apiKey, model = SET.model || PROVIDERS[p].model;
+    if (p === "openai") {
+      var body = { model: model, messages: [{ role: "system", content: system }].concat(turns.map(function (t) {
+        return { role: t.role === "model" ? "assistant" : "user", content: t.text }; })) };
+      if (json) body.response_format = { type: "json_object" };
+      return fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST", headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key }, body: JSON.stringify(body)
+      }).then(readJson).then(function (j) { return (((j.choices || [])[0] || {}).message || {}).content || ""; });
+    }
+    if (p === "anthropic") {
+      return fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01",
+                   "anthropic-dangerous-direct-browser-access": "true" },
+        body: JSON.stringify({ model: model, max_tokens: 1500, system: system + (json ? "\nReply with JSON only." : ""),
+          messages: turns.map(function (t) { return { role: t.role === "model" ? "assistant" : "user", content: t.text }; }) })
+      }).then(readJson).then(function (j) {
+        return (j.content || []).filter(function (c) { return c.type === "text"; }).map(function (c) { return c.text; }).join("").trim();
+      });
+    }
+    var gbody = {
+      systemInstruction: { parts: [{ text: system }] },
+      contents: turns.map(function (t) { return { role: t.role, parts: [{ text: t.text }] }; })
+    };
+    if (json) gbody.generationConfig = { responseMimeType: "application/json" };
+    return fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent", {
+      method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key }, body: JSON.stringify(gbody)
+    }).then(readJson).then(function (j) {
+      var parts = (((j.candidates || [])[0] || {}).content || {}).parts || [];
+      return parts.filter(function (x) { return !x.thought; }).map(function (x) { return x.text || ""; }).join("").trim();
+    });
+  }
+  function socraticSystem(courseObj, fObj, qObj, activeInputs) {
+    return "You are a Socratic tutor for the university course '" + courseObj.course + "'. Reply in " + langName(courseObj) +
+      " in at most 55 words. NEVER give the final numeric answer or perform the full arithmetic. " +
+      "Give ONE concise guiding hint or question for only the student's very next step. Use $...$ for math.\n" +
+      "Hidden reference (never reveal directly):\nFormula " + (fObj ? fObj.id + " (" + fObj.name + "): $" + fObj.latex + "$" : "(none)") + "\n" +
+      "Prompt: " + qObj.student_prompt + "\nActive numbers: " + JSON.stringify(activeInputs || {}) +
+      (qObj.expected_answer ? "\nReference method: " + qObj.expected_answer : "");
+  }
+
+  // ---------- varied numeric drills ----------
+  var EXPR_FN = { exp: "Math.exp", log: "Math.log", ln: "Math.log", sqrt: "Math.sqrt", abs: "Math.abs", pow: "Math.pow", min: "Math.min", max: "Math.max", round: "Math.round" };
+  function evalExpr(expr, values) {
+    if (!/^[\w\s.+\-*\/(),[\]]*$/.test(expr)) throw new Error("bad expression");
+    var names = Object.keys(values);
+    var bad = (expr.match(/[A-Za-z_]\w*/g) || []).filter(function (n) { return names.indexOf(n) < 0 && !EXPR_FN[n] && n !== "sum"; });
+    if (bad.length) throw new Error("unknown " + bad.join(", "));
+    var js = expr.replace(/\b(exp|log|ln|sqrt|abs|pow|min|max|round)\b(?=\s*\()/g, function (m) { return EXPR_FN[m]; });
+    var sum = function () {
+      var a = Array.isArray(arguments[0]) ? arguments[0] : Array.prototype.slice.call(arguments);
+      return a.reduce(function (x, y) { return x + y; }, 0);
+    };
+    /* eslint-disable-next-line no-new-func */
+    return Function.apply(null, names.concat(["sum", '"use strict"; return (' + js + ");"])).apply(null, names.map(function (n) { return values[n]; }).concat([sum]));
+  }
+  function varyNumeric(num) {
+    if (!num || !num.expr || !num.vary) return null;
+    try {
+      var values = {};
+      Object.keys(num.inputs || {}).forEach(function (k) { values[k] = num.inputs[k]; });
+      var varied = Object.keys(num.vary);
+      varied.forEach(function (k) {
+        var r = num.vary[k], step = r[2] || (Number.isInteger(r[0]) && Number.isInteger(r[1]) ? 1 : 0.01);
+        var n = Math.floor((r[1] - r[0]) / step + 1e-9);
+        values[k] = Math.round((r[0] + step * Math.floor(Math.random() * (n + 1))) * 1e6) / 1e6;
+      });
+      var answer = evalExpr(num.expr, values);
+      if (!isFinite(answer)) return null;
+      return { values: values, varied: varied, answer: answer };
+    } catch (e) { return null; }
+  }
+  function parseNumInput(str) {
+    var raw = String(str || "").trim().replace(",", ".");
+    if (!raw) return null;
+    if (/^-?\d+(?:\.\d+)?\s*\/\s*-?\d+(?:\.\d+)?$/.test(raw)) {
+      var p = raw.split("/");
+      var den = parseFloat(p[1]);
+      return den ? parseFloat(p[0]) / den : NaN;
+    }
+    var v = parseFloat(raw);
+    return isNaN(v) ? NaN : v;
+  }
+
+  // ---------- FSRS-6 spaced repetition (21 weights, Anki 25.07+) ----------
+  function allCards() {
+    var cards = items("recall").map(function (q) {
+      return { id: q.id, unit: q.unit, front: q.front, back: q.back, source: q.source };
+    });
+    D.formulas.forEach(function (f) {
+      cards.push({
+        id: "fc:" + f.id, unit: f.unit, formulaId: f.id,
+        front: "**" + f.name + "**\n\n" + (f.when_to_use || "") + "\n\n*Write the formula and name every symbol.*",
+        back: "$$" + f.latex + "$$\n\n" + (f.variables || []).map(function (v) { return "- $" + v.symbol + "$: " + v.meaning + (v.unit ? " (" + v.unit + ")" : ""); }).join("\n"),
+        source: f.source
+      });
+    });
+    return cards;
+  }
+  function dueCards(unitFilter) {
+    var now = Date.now(), cards = allCards();
+    if (unitFilter) cards = cards.filter(function (c) { return c.unit === unitFilter; });
+    if (S.newToday.day !== today()) S.newToday = { day: today(), n: 0 };
+    var due = cards.filter(function (c) { var st = S.cards[c.id]; return st && st.due <= now; });
+    var fresh = cards.filter(function (c) { return !S.cards[c.id]; });
+    var room = Math.max(0, newPerDay() - S.newToday.n);
+    return due.concat(fresh.slice(0, room));
+  }
+  var FW = [0.212, 1.2931, 2.3065, 8.2956, 6.4133, 0.8334, 3.0194, 0.001, 1.8722, 0.1666, 0.796, 1.4835, 0.0614, 0.2629, 1.6483, 0.6014, 1.8729, 0.5425, 0.0912, 0.0658, 0.1542];
+  var F_DECAY = -FW[20], F_FACTOR = Math.pow(0.9, 1 / F_DECAY) - 1;
+  function clamp(x, a, b) { return Math.max(a, Math.min(b, x)); }
+  function fRetr(t, s) { return Math.pow(1 + F_FACTOR * t / Math.max(s, 0.01), F_DECAY); }
+  function fInterval(s) { var r = SET.retention || 0.9; return Math.max(1, Math.round(s / F_FACTOR * (Math.pow(r, 1 / F_DECAY) - 1))); }
+  function fInitD(g) { return clamp(FW[4] - Math.exp(FW[5] * (g - 1)) + 1, 1, 10); }
+  function fNextD(d, g) {
+    var delta = -FW[6] * (g - 3);
+    var dPrime = d + delta * (10 - d) / 9;
+    return clamp(FW[7] * fInitD(4) + (1 - FW[7]) * dPrime, 1, 10);
+  }
+  function fsrsNext(st, grade, now) {
+    var g = grade + 1, n = { reps: (st && st.reps) || 0, lapses: (st && st.lapses) || 0 };
+    if (st && st.s == null && st.interval != null) {
+      st = { s: Math.max(0.5, st.interval), d: clamp(11 - ((st.ease || 2.5) - 1.3) * 4, 1, 10), last: st.last || now, reps: st.reps, lapses: st.lapses };
+    }
+    if (!st || st.s == null) { n.s = FW[g - 1]; n.d = fInitD(g); }
+    else {
+      var t = Math.max(0, (now - (st.last || now)) / DAY);
+      var sameDay = !!(st.last && dayKey(st.last) === dayKey(now));
+      if (sameDay) {
+        var inc = Math.exp(FW[17] * (g - 3 + FW[18])) * Math.pow(Math.max(st.s, 0.01), -FW[19]);
+        if (g >= 3) inc = Math.max(1, inc);
+        n.s = Math.max(0.01, st.s * inc);
+        if (g === 1) n.lapses += 1;
+      } else if (g === 1) {
+        var r = fRetr(t, st.s);
+        n.s = Math.max(0.01, Math.min(st.s, FW[11] * Math.pow(st.d, -FW[12]) * (Math.pow(st.s + 1, FW[13]) - 1) * Math.exp(FW[14] * (1 - r))));
+        n.lapses += 1;
+      } else {
+        var r2 = fRetr(t, st.s);
+        n.s = Math.max(0.01, st.s * (1 + Math.exp(FW[8]) * (11 - st.d) * Math.pow(st.s, -FW[9]) * (Math.exp(FW[10] * (1 - r2)) - 1) * (g === 2 ? FW[15] : 1) * (g === 4 ? FW[16] : 1)));
+      }
+      n.d = fNextD(st.d, g);
+    }
+    n.reps += 1; n.last = now;
+    n.interval = g === 1 ? 0 : fInterval(n.s);
+    if (n.interval >= 3 && !fsrsNext.preview) n.interval = Math.max(1, Math.round(n.interval * (0.95 + Math.random() * 0.1)));
+    var dl = getExamDate() ? daysTo(getExamDate()) : null;
+    if (g > 1 && dl != null && dl >= 1) {
+      var maxInt = Math.max(1, dl - 1);
+      if (n.interval > maxInt) n.interval = maxInt;
+    }
+    n.due = g === 1 ? now + 10 * 60000 : now + n.interval * DAY;
+    return n;
+  }
+  function previewLabel(card, grade) {
+    fsrsNext.preview = true;
+    var n = fsrsNext(S.cards[card.id], grade, Date.now());
+    fsrsNext.preview = false;
+    return grade === 0 ? "10 min" : n.interval < 31 ? n.interval + "d" : Math.round(n.interval / 30) + " mo";
+  }
+  function review(card, grade) {
+    if (!S.cards[card.id]) S.newToday.n += 1;
+    S.cards[card.id] = fsrsNext(S.cards[card.id], grade, Date.now());
+    if (card.formulaId) creditAid(card.formulaId, grade >= 2);
+    logEvent("recall", card.id, grade >= 2);
+    save();
+  }
+
+  // ---------- formula memory tailoring ----------
+  function fstate(fid) {
+    if (!S.formulas[fid]) S.formulas[fid] = { lastAid: null, aidStats: {}, recall: { s: 0, f: 0 } };
+    return S.formulas[fid];
+  }
+  function creditAid(fid, ok) {
+    var st = fstate(fid);
+    st.recall[ok ? "s" : "f"] += 1;
+    if (st.lastAid) {
+      var a = st.aidStats[st.lastAid] || { s: 0, f: 0 };
+      a[ok ? "s" : "f"] += 1;
+      st.aidStats[st.lastAid] = a;
+    }
+  }
+  function techniqueScores() {
+    var tot = {};
+    Object.keys(TECHNIQUES).forEach(function (k) { tot[k] = { s: 0, f: 0 }; });
+    Object.keys(S.formulas).forEach(function (fid) {
+      var st = S.formulas[fid].aidStats || {};
+      Object.keys(st).forEach(function (k) { if (tot[k]) { tot[k].s += st[k].s; tot[k].f += st[k].f; } });
+    });
+    return tot;
+  }
+  function aidOrder() {
+    var sc = techniqueScores(), liked = SET.liked || [];
+    return Object.keys(TECHNIQUES).sort(function (a, b) {
+      var ra = (sc[a].s + 1) / (sc[a].s + sc[a].f + 2), rb = (sc[b].s + 1) / (sc[b].s + sc[b].f + 2);
+      var la = liked.indexOf(a) >= 0 ? 0.15 : 0, lb = liked.indexOf(b) >= 0 ? 0.15 : 0;
+      return (rb + lb) - (ra + la);
+    });
+  }
+  function mastery(fid) {
+    var c = S.cards["fc:" + fid], st = S.formulas[fid];
+    if (!c && !st) return ["new", ""];
+    if (c && (c.s || c.interval || 0) >= 7 && c.lapses <= 1) return ["strong", "good"];
+    if (st && st.recall.f > st.recall.s) return ["weak", "bad"];
+    return ["learning", "warn"];
+  }
+
+  // ---------- practice items, readiness & daily planner ----------
+  function unitPracticeItems(unitId) {
+    return D.items.filter(function (q) {
+      var isPractice = q.kind === "mcq" || (q.kind === "formula_drill" && q.drill_type === "apply" && q.numeric);
+      return isPractice && (!unitId || q.unit === unitId);
+    });
+  }
+  function isItemMastered(q) {
+    var m = S.mastered && S.mastered[q.id];
+    if (m && m.ok) return true;
+    if (q.kind === "mcq" && S.mcq[q.id] && S.mcq[q.id].lastOk) return true;
+    return false;
+  }
+  function unitStats() {
+    var out = {};
+    D.units.forEach(function (u) { out[u.id] = { s: 0, n: 0 }; });
+    items("mcq").forEach(function (q) {
+      var st = S.mcq[q.id];
+      if (!st || !out[q.unit]) return;
+      out[q.unit].s += st.correct; out[q.unit].n += st.seen;
+    });
+    return out;
+  }
+  function readiness() {
+    var cards = allCards(), now = Date.now(), dl = daysTo(getExamDate()), sum = 0, seen = 0;
+    var at = dl != null && dl >= 0 ? now + dl * DAY : now;
+    cards.forEach(function (c) {
+      var st = S.cards[c.id];
+      if (!st || st.s == null) return;
+      seen++;
+      sum += fRetr(Math.max(0, (at - (st.last || now)) / DAY), st.s);
+    });
+    return { pct: cards.length ? Math.round(100 * sum / cards.length) : null, seen: seen, total: cards.length, days: dl };
+  }
+  function calibration() {
+    var sure = 0, sureOk = 0;
+    S.log.forEach(function (e) { if (e.kind === "mcq" && e.sure) { sure++; if (e.ok) sureOk++; } });
+    return { n: sure, pct: sure ? pct(sureOk, sure) : null };
+  }
+  function computeMetrics() {
+    var allPrac = unitPracticeItems();
+    var completedUnits = 0, masteredTotal = 0;
+    var units = D.units.map(function (u) {
+      var comp = !!(S.completedUnits && S.completedUnits[u.id]);
+      if (comp) completedUnits++;
+      var qs = unitPracticeItems(u.id);
+      var mast = qs.filter(isItemMastered).length;
+      masteredTotal += mast;
+      var mPct = qs.length ? Math.round(1000 * mast / qs.length) / 10 : (comp ? 100 : 0);
+      return { id: u.id, title: u.title, kind: u.kind, pages: u.pages || 3, completed: comp, mastered: mast, total: qs.length, masteryPct: mPct };
+    });
+    var theoryPct = D.units.length ? (100 * completedUnits / D.units.length) : 0;
+    var exercisePct = allPrac.length ? (100 * masteredTotal / allPrac.length) : 0;
+    var mcqSeen = 0, mcqOk = 0;
+    Object.keys(S.mcq).forEach(function (k) { mcqSeen += S.mcq[k].seen; mcqOk += S.mcq[k].correct; });
+    var hist = (S.testHistory || []).slice(-10);
+    var recentAcc = hist.length
+      ? hist.reduce(function (a, x) { return a + (x.accuracyPct || 0); }, 0) / hist.length
+      : (mcqSeen ? (100 * mcqOk / mcqSeen) : 0);
+    var bestSpeed = (S.testHistory || []).reduce(function (m, x) { return Math.max(m, x.speedQpm || 0); }, 0);
+    var score = Math.round((0.30 * theoryPct + 0.45 * exercisePct + 0.25 * recentAcc) * 10) / 10;
+
+    var weakest = null;
+    units.forEach(function (u) {
+      if (!u.total && D.units.length > 1) return;
+      if (!weakest || u.masteryPct < weakest.masteryPct) weakest = u;
+    });
+
+    // Deterministic daily study planner
+    var remTheory = units.reduce(function (a, u) { return a + (u.completed ? 0 : Math.max(15, Math.round((u.pages || 3) * 12))); }, 0);
+    var remPractice = Math.round(Math.max(0, allPrac.length - masteredTotal) * 2.5);
+    var remMock = Math.max(0, 120 - ((S.exams || []).length + (S.testHistory || []).length) * 20);
+    var totalMins = remTheory + remPractice + remMock;
+    var examIso = getExamDate();
+    var dl = examIso ? daysTo(examIso) : null;
+    var status = "no_exam_date", dailyMins = null, msg = "Set a target exam date to calculate your daily study pace.";
+    if (dl != null) {
+      if (dl < 0) {
+        status = "past_date"; msg = "Target exam date is in the past. Update it to recalculate.";
+      } else if (dl === 0) {
+        status = "exam_today"; dailyMins = totalMins; msg = "Exam day. Review your formula sheet and weakest points, then rest.";
+      } else {
+        dailyMins = Math.ceil(totalMins / dl);
+        if (totalMins === 0) { status = "on_track"; msg = "Everything is mastered! Keep up daily FSRS-6 reviews and mock exams."; }
+        else if (dailyMins <= 120) { status = "on_track"; msg = "Manageable pace: about " + (dailyMins / 60).toFixed(1) + " hours/day gets everything done before exam day."; }
+        else if (dailyMins <= 240) { status = "intensive"; msg = "Intensive pace: focus on unmastered high-yield chapters and timed sprints."; }
+        else { status = "over_cap"; msg = "Tight deadline: prioritise weak chapters, formulas, and past-exam patterns."; }
+      }
+    }
+
+    return {
+      readiness: score, completedUnits: completedUnits, totalUnits: D.units.length,
+      mastered: masteredTotal, totalPractice: allPrac.length,
+      theoryPct: theoryPct, exercisePct: exercisePct, recentAcc: Math.round(recentAcc * 10) / 10, bestSpeed: Math.round(bestSpeed * 100) / 100,
+      mcqSeen: mcqSeen, mcqOk: mcqOk,
+      units: units, weakest: weakest,
+      plan: {
+        status: status, days: dl, examDate: examIso, examLabel: getExamLabel(),
+        dailyMins: dailyMins, msg: msg,
+        remTheory: remTheory, remPractice: remPractice, remMock: remMock, totalMins: totalMins
+      },
+      recentTests: (S.testHistory || []).slice(-10)
+    };
+  }
+
+  function updateHeaderPills() {
+    var mark = document.getElementById("brand-mark");
+    var rEl = document.getElementById("nav-readiness-value");
+    var cEl = document.getElementById("nav-countdown-value");
+    var cPill = document.getElementById("nav-countdown-pill");
+    var fInfo = document.getElementById("footer-info");
+    if (ALL && HUB) {
+      if (mark) mark.textContent = "HUB";
+      if (rEl) rEl.textContent = COURSES.length + " courses";
+      var keep = CI, nearest = null;
+      COURSES.forEach(function (_, i) {
+        use(i);
+        var d = daysTo(getExamDate());
+        if (d != null && d >= 0 && (!nearest || d < nearest.d)) nearest = { d: d, name: D.course };
+      });
+      use(keep);
+      if (cPill) cPill.classList.remove("is-warning", "is-danger");
+      if (cEl) cEl.textContent = nearest ? nearest.d + "d · " + nearest.name : "Set Exam Date";
+      if (fInfo) fInfo.textContent = "Study Hub · " + COURSES.length + " course(s) · works offline";
+      return;
+    }
+    var m = computeMetrics();
+    if (mark) mark.textContent = courseMonogram(D.course);
+    if (rEl) rEl.textContent = m.readiness.toFixed(1) + " / 100";
+    if (cEl && cPill) {
+      cPill.classList.remove("is-warning", "is-danger");
+      if (m.plan.status === "no_exam_date") cEl.textContent = "Set Exam Date";
+      else if (m.plan.status === "past_date") { cEl.textContent = "Past Date"; cPill.classList.add("is-danger"); }
+      else if (m.plan.status === "exam_today") { cEl.textContent = "Exam Today"; cPill.classList.add("is-warning"); }
+      else {
+        cEl.textContent = m.plan.days + "d · " + m.plan.dailyMins + "m/day";
+        if (m.plan.status === "over_cap") cPill.classList.add("is-danger");
+        else if (m.plan.status === "intensive") cPill.classList.add("is-warning");
+      }
+    }
+    if (fInfo) fInfo.textContent = D.course + " · " + D.units.length + " chapters · " + D.formulas.length + " formulas · " + unitPracticeItems().length + " practice items";
+  }
+
+  // ---------- UI layer (assets/ui.js): Bencho, Libraries.dev and shadcn/ui components ----------
+  function widget(name, props) { return '<div data-widget="' + name + '" data-props="' + esc(JSON.stringify(props || {})) + '"></div>'; }
+  function busyHint(text, state) { return '<p class="field-hint" role="status"><span data-widget="orb" data-state="' + state + '"></span>' + esc(text) + "</p>"; }
+  function playSound(name) { if (window.StudyUI) window.StudyUI.sound(name); }
+  function readinessWidget(m) {
+    var got = [
+      { name: "Chapters", amount: Math.round(3 * m.theoryPct) / 10, of: 30, hue: "#3d7bff" },
+      { name: "Mastery", amount: Math.round(4.5 * m.exercisePct) / 10, of: 45, hue: "#c86ff0" },
+      { name: "Tests", amount: Math.round(2.5 * m.recentAcc) / 10, of: 25, hue: "#34c759" }
+    ].filter(function (c) { return c.amount > 0; });
+    var left = Math.round(10 * (100 - m.readiness)) / 10;
+    if (left > 0) got.push({ name: "Still to earn", amount: left, hue: "color-mix(in srgb, var(--fill-on) 14%, var(--fill-slab))" });
+    return widget("readiness", { cats: got, total: m.readiness });
+  }
+
+  // ---------- shared feedback / trend chart ----------
+  function buildTrendSvgHtml(recentTests) {
+    if (!recentTests || !recentTests.length) {
+      return '<p class="field-hint">No finalized timed tests yet. Complete a sprint or mock in <strong>Timed Tests</strong> to plot your accuracy &amp; speed trend.</p>';
+    }
+    var rows = recentTests.map(function (pt, i) {
+      return "<tr><td>#" + (i + 1) + "</td><td>" + esc(pt.mode) + "</td><td>" + Number(pt.accuracyPct || 0).toFixed(1) + "%</td><td>" + Number(pt.speedQpm || 0).toFixed(2) + " Q/min</td></tr>";
+    }).join("");
+    var runs = recentTests.map(function (pt, i) {
+      return { label: "#" + (i + 1) + " " + String(pt.mode || "").replace(/_/g, " "), score: Number(pt.score || 0), total: Number(pt.total || 0), accuracy: Number(pt.accuracyPct || 0), speed: Number(pt.speedQpm || 0) };
+    });
+    return '<figure style="margin:0;display:grid;gap:0.9rem">' + widget("tests", { runs: runs }) + '<div class="table-wrap"><table class="data-table"><thead><tr><th>Run</th><th>Mode</th><th>Accuracy</th><th>Speed</th></tr></thead><tbody>' + rows + "</tbody></table></div></figure>";
+  }
+  function paceBadge(status) {
+    if (status === "on_track") return ["On Track", "badge-success"];
+    if (status === "intensive") return ["Intensive Pace", "badge-warning"];
+    if (status === "over_cap") return ["Over Daily Cap", "badge-danger"];
+    if (status === "exam_today") return ["Exam Today", "badge-warning"];
+    if (status === "past_date") return ["Past Date", "badge-danger"];
+    return ["No Date Set", "badge-neutral"];
+  }
+  function kpiCard(label, value, sub) {
+    return '<article class="kpi-card"><span class="kpi-label">' + esc(label) + '</span><strong class="kpi-value">' + value + '</strong><span class="kpi-sub">' + esc(sub) + "</span></article>";
+  }
+  function renderDrillFeedback(q, okk, want, usedFresh) {
+    var parts = [];
+    if (q.expected_answer) {
+      if (usedFresh) parts.push('<div class="field-hint">Method (with reference numbers):</div>');
+      parts.push(md(q.expected_answer));
+    } else if (q.numeric && q.numeric.expr) {
+      parts.push("Formula: <code>" + esc(q.numeric.expr) + "</code>");
+    }
+    return '<div class="feedback-walkthrough ' + (okk ? "is-correct" : "is-wrong") + '">' +
+      '<div><strong>' + (okk ? "✓ Correct" : "✕ Incorrect — Expected " + (Math.round(want * 10000) / 10000)) + "</strong></div>" +
+      parts.join("") +
+      (q.source ? '<div class="field-hint">Source: ' + esc(q.source) + "</div>" : "") + "</div>";
+  }
+  function renderMcqFeedback(q, chosenIdx, right, sure) {
+    var wantText = q.options && q.options[q.correct] != null ? mdi(q.options[q.correct]) : "";
+    var head = right ? "✓ Correct — Step-by-Step Solution" : (sure ? "✕ Sure but wrong — fix this misconception first" : "✕ Incorrect — Step-by-Step Solution");
+    return '<div class="feedback-walkthrough ' + (right ? "is-correct" : "is-wrong") + '">' +
+      '<div><strong>' + esc(head) + "</strong></div>" +
+      '<div><strong>Correct answer:</strong> ' + wantText + "</div>" +
+      md(q.explanation || "") +
+      (q.source ? '<div class="field-hint">Source: ' + esc(q.source) + "</div>" : "") + "</div>";
+  }
+  function attachSocratic(box, btn, getContext) {
+    var turns = [];
+    function draw(busy, draft) {
+      if (!box) return;
+      if (!turns.length && !busy) { box.innerHTML = ""; return; }
+      box.innerHTML = turns.map(function (t) {
+        return '<div class="soc-bubble ' + (t.role === "model" ? "tutor" : "you") + '">' + md(t.text) + "</div>";
+      }).join("") + (busy ? busyHint("Thinking of a hint…", "solving") : "") +
+      (!busy ? '<div class="row" style="margin-top:6px"><input type="text" class="soc-in" style="flex:1;min-width:160px" placeholder="Ask follow-up / next step" value="' + esc(draft || "") + '"><button type="button" class="btn-sm soc-send">Send</button></div>' : "");
+      var sIn = box.querySelector(".soc-in"), sSend = box.querySelector(".soc-send");
+      if (sSend) sSend.addEventListener("click", function () { ask((sIn && sIn.value.trim()) || "Give me the next small hint."); });
+      if (sIn) sIn.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); ask(sIn.value.trim() || "Give me the next small hint."); } });
+    }
+    function ask(userText) {
+      var ctx = getContext();
+      if (btn) btn.disabled = true;
+      turns.push({ role: "user", text: userText });
+      draw(true);
+      ai(socraticSystem(ctx.course, ctx.formula, ctx.q, ctx.inputs), turns)
+        .then(function (reply) { turns.push({ role: "model", text: reply }); if (btn) btn.disabled = false; draw(false); })
+        .catch(function (err) { turns.pop(); if (btn) btn.disabled = false; draw(false, userText); toast("AI error: " + err.message); });
+    }
+    if (btn) btn.addEventListener("click", function () {
+      var ctx = getContext();
+      ask(ctx.attempt ? "My current attempt is " + ctx.attempt + ". What should I check or do next?" : "I'm stuck, help me take the first step.");
+    });
+    return { reset: function () { turns = []; draw(false); } };
+  }
+
+  // ---------- arena background timer ----------
+  function stopArenaTimer() {
+    if (ARENA.timerId) { clearInterval(ARENA.timerId); ARENA.timerId = null; }
+    var pill = document.getElementById("nav-active-test-pill");
+    if (pill) pill.hidden = true;
+  }
+  function startArenaTimer() {
+    if (ARENA.timerId) clearInterval(ARENA.timerId);
+    function tick() {
+      var s = ARENA.session;
+      if (ARENA.phase !== "running" || !s || !s.endMs) { stopArenaTimer(); return; }
+      var rem = (s.endMs - Date.now()) / 1000;
+      var txt = formatClock(rem);
+      var urg = rem <= 30 ? "is-red" : rem < s.totalSec * 0.2 ? "is-amber" : "";
+      var el = document.getElementById("arena-countdown-clock");
+      if (el) { el.textContent = txt; el.className = "timer-display " + urg; }
+      var pill = document.getElementById("nav-active-test-pill");
+      var pv = document.getElementById("nav-active-test-value");
+      if (pill && pv) { pill.hidden = false; pv.textContent = txt; pill.className = "chip chip-test " + urg; }
+      if (rem <= 0) { stopArenaTimer(); finalizeArena(true); }
+    }
+    tick();
+    ARENA.timerId = setInterval(tick, 250);
+  }
+  function stopTimer() { if (TIMER) { clearInterval(TIMER); TIMER = null; } }
+
+  // ---------- views ----------
+  var views = {};
+
+  // 1. Dashboard (#home)
+  views.home = function () {
+    updateHeaderPills();
+    var m = computeMetrics(), due = dueCards(), r = readiness(), cal = calibration(), pb = paceBadge(m.plan.status);
+    var unitBars = m.units.map(function (u) {
+      var isWeak = m.weakest && u.id === m.weakest.id && u.masteryPct < 80;
+      var cls = u.masteryPct >= 80 ? "is-strong" : isWeak ? "is-weak" : "";
+      return '<div class="unit-bar-row"><div class="unit-bar-meta">' +
+        '<span class="unit-bar-title"><a href="#track/' + encodeURIComponent(u.id) + '" style="text-decoration:none;color:inherit">' + esc(u.id + " · " + u.title) + "</a> " +
+        (u.completed ? '<span class="tag-badge badge-success">✓ Read</span> ' : "") +
+        (isWeak ? '<span class="tag-badge badge-warning">Weakest Focus</span>' : "") + "</span>" +
+        '<span class="unit-bar-stats">' + u.mastered + "/" + u.total + " (<strong>" + u.masteryPct.toFixed(0) + "%</strong>)</span></div>" +
+        '<div class="progress-track" role="progressbar" aria-valuenow="' + u.masteryPct.toFixed(0) + '" aria-valuemin="0" aria-valuemax="100"><div class="progress-fill ' + cls + '" style="inline-size:' + u.masteryPct.toFixed(1) + '%"></div></div></div>';
+    }).join("");
+
+    var dMeta = desktopCourseMeta(D.course);
+    var desktopBtns = DESKTOP ? (
+      (dMeta && dMeta.has_pdf ? '<button id="dash-open-pdf" class="btn">Open PDF Guide</button>' : "") +
+      '<button id="dash-upload" class="btn">Upload Materials</button>' +
+      '<button id="dash-folder" class="btn">Folder</button>'
+    ) : "";
+
+    h('<div class="dashboard-grid">' +
+      '<div class="page-header"><div><h1 class="page-title">' + esc(D.course) + ' Dashboard</h1>' +
+      '<p class="page-subtitle">' + D.units.length + " chapters · " + D.formulas.length + " formulas · " + unitPracticeItems().length + " practice items · " + items("feynman").length + " Feynman topics" +
+      (DESKTOP ? ' · <span class="desktop-badge">SQLite Desktop</span>' : "") + '</p></div>' +
+      '<div class="header-actions-wrap">' + desktopBtns + '<button id="dash-track" class="btn">Open Study Track</button><button id="dash-test" class="btn btn-primary">Launch Timed Test</button></div></div>' +
+      '<div id="dash-upload-banner"></div>' +
+
+      '<section class="kpi-strip">' +
+        kpiCard("Readiness Score", m.readiness.toFixed(1) + ' <span style="font-size:0.85rem;font-weight:600;color:var(--text-muted)">/ 100</span>', "30% Chapters · 45% Mastery · 25% Tests") +
+        kpiCard("Chapters Studied", m.completedUnits + " / " + m.totalUnits, "Study Track progress") +
+        kpiCard("Items Mastered", m.mastered + " / " + m.totalPractice, "MCQs + numeric drills") +
+        kpiCard("Avg Test Accuracy", m.recentAcc.toFixed(1) + "%", m.recentTests.length ? "Last " + m.recentTests.length + " timed tests" : m.mcqSeen + " MCQ answers") +
+        kpiCard("Best Test Speed", m.bestSpeed.toFixed(2), "Questions / min (Q/min)") +
+      "</section>" +
+
+      '<div class="dashboard-two-col"><div class="card">' + readinessWidget(m) + "</div>" +
+      '<div class="card"><h3>Today\'s Session</h3>' +
+        '<p class="muted" style="margin:0 0 0.7rem">FSRS-6 spaced repetition first, then a targeted drill on your weakest chapter, then one Feynman explanation.' +
+        (r.pct != null ? " · Exam-day recall: <strong>" + r.pct + "%</strong> (" + r.seen + "/" + r.total + " cards started)" : "") +
+        (cal.n >= 5 ? " · Right when \"I'm sure\": <strong>" + cal.pct + "%</strong>" + (cal.pct < 85 ? " (overconfident)" : "") : "") + "</p>" +
+        '<div class="row"><button class="btn-primary" id="go-recall">1 · Review ' + due.length + ' due cards</button>' +
+        '<button id="go-weak">2 · Drill weakest chapter</button><button id="go-feyn">3 · Explain one concept</button></div></div></div>' +
+
+      '<div class="card"><h2 class="card-title" style="margin-top:0">Target Exam Date &amp; Daily Study Planner</h2>' +
+        '<form id="exam-date-form" class="planner-form">' +
+          '<div class="field"><label for="target-exam-date">Target Exam Date</label><input type="date" id="target-exam-date" value="' + esc(m.plan.examDate) + '"></div>' +
+          '<div class="field"><label for="exam-sitting-label">Exam Label</label><input type="text" id="exam-sitting-label" maxlength="80" value="' + esc(m.plan.examLabel) + '"></div>' +
+          '<div class="planner-actions"><button type="submit" class="btn-primary">Save Target Date</button><button type="button" id="clear-exam-date">Clear</button></div>' +
+        "</form>" +
+        '<div class="planner-summary-box"><div class="planner-headline"><div><div class="field-hint">' + esc(m.plan.examLabel) +
+        (m.plan.days != null ? " · <strong>" + (m.plan.days < 0 ? Math.abs(m.plan.days) + "d overdue" : m.plan.days === 0 ? "Exam Day" : m.plan.days + " days left") + "</strong>" : "") + "</div>" +
+        '<div class="planner-daily-target">' + (m.plan.dailyMins != null ? m.plan.dailyMins + " min/day (" + (m.plan.dailyMins / 60).toFixed(1) + " hrs/day)" : "Set Exam Date to Calculate") + "</div></div>" +
+        '<span class="tag-badge ' + pb[1] + '">' + esc(pb[0]) + '</span></div>' +
+        '<p style="margin:0;font-size:0.9rem">' + esc(m.plan.msg) + "</p>" +
+        '<div class="workload-breakdown">' +
+          '<div class="workload-item"><span>Remaining Chapters</span><strong>' + m.plan.remTheory + " min</strong></div>" +
+          '<div class="workload-item"><span>Remaining Practice</span><strong>' + m.plan.remPractice + " min</strong></div>" +
+          '<div class="workload-item"><span>Mock &amp; Revision</span><strong>' + m.plan.remMock + " min</strong></div>" +
+          '<div class="workload-item"><span>Total Workload</span><strong>' + m.plan.totalMins + " min (" + (m.plan.totalMins / 60).toFixed(1) + " h)</strong></div>" +
+        "</div></div></div>" +
+
+      '<div class="dashboard-two-col">' +
+        '<div class="card"><div class="row" style="justify-content:space-between;margin-bottom:0.75rem"><h2 class="card-title" style="margin:0">Unit Mastery</h2>' +
+        (m.weakest ? '<div class="row"><button class="btn-sm" id="review-weak-u">Review ' + esc(m.weakest.id) + '</button><button class="btn-sm btn-primary" id="drill-weak-u">Drill ' + esc(m.weakest.id) + " →</button></div>" : "") +
+        '</div><div class="unit-bars-list">' + (unitBars || '<p class="field-hint">No chapters yet.</p>') + "</div></div>" +
+        '<div class="card"><h2 class="card-title" style="margin-top:0">Recent Timed Test Trend</h2>' + buildTrendSvgHtml(m.recentTests) + "</div>" +
+      "</div></div>");
+
+    on("#dash-track", "click", function () { location.hash = "#track"; });
+    on("#dash-test", "click", function () { ARENA.phase = "lobby"; location.hash = "#test"; });
+    on("#dash-open-pdf", "click", function () {
+      desktopPost("/api/open-pdf", { course: D.course }).then(function (res) {
+        if (!res.ok) toast(res.error || "PDF not found");
+      });
+    });
+    on("#dash-folder", "click", function () {
+      desktopPost("/api/open-folder", { course: D.course }).then(function (res) {
+        if (!res.ok) toast(res.error || "Could not open folder");
+      });
+    });
+    on("#dash-upload", "click", function () {
+      desktopPost("/api/upload-materials", { course: D.course }).then(function (res) {
+        if (!res.ok) return toast(res.error || "Upload failed");
+        if (res.workspaceCourses) DESKTOP.workspaceCourses = res.workspaceCourses;
+        if (!res.copied || !res.copied.length) return;
+        toast("Added " + res.copied.length + " file(s) to " + res.course);
+        var ban = $view.querySelector("#dash-upload-banner");
+        if (ban) {
+          ban.innerHTML = '<div class="desktop-upload-banner"><span>Added <strong>' + res.copied.length + " file(s)</strong> (" + esc(res.copied.slice(0, 4).join(", ")) + (res.copied.length > 4 ? "…" : "") + ") to <code>Courses/" + esc(res.course) + '/</code>. Run <code>/study-plan ' + esc(res.course) + "</code> or <code>/study-all " + esc(res.course) + '</code> to update the guide and question bank.</span></div>';
+        }
+      });
+    });
+    on("#go-recall", "click", function () { location.hash = "#recall"; });
+    on("#go-weak", "click", function () { launchQuickUnitDrill(m.weakest ? m.weakest.id : null); });
+    on("#drill-weak-u", "click", function () { launchQuickUnitDrill(m.weakest.id); });
+    on("#review-weak-u", "click", function () { location.hash = "#track/" + encodeURIComponent(m.weakest.id); });
+    on("#go-feyn", "click", function () {
+      var list = items("feynman").slice().sort(function (a, b) { return ((S.feynman[a.id] || {}).best || 0) - ((S.feynman[b.id] || {}).best || 0); });
+      if (list[0]) feynmanSession(list[0]); else toast("No Feynman topics yet");
+    });
+    on("#exam-date-form", "submit", function (e) {
+      e.preventDefault();
+      S.examTarget = { date: $view.querySelector("#target-exam-date").value.trim(), label: $view.querySelector("#exam-sitting-label").value.trim() || (D.course + " Exam") };
+      save(); toast("Target exam date saved"); views.home();
+    });
+    on("#clear-exam-date", "click", function () {
+      S.examTarget = { date: "", label: "" };
+      save(); toast("Target exam date cleared"); views.home();
+    });
+  };
+
+  // 2. Study Track (#track / #track/<unitId>)
+  views.track = function (unitArg) {
+    if (!D.units.length) return h('<div class="empty">No chapters in this course yet.</div>');
+    if (unitArg && D.units.some(function (u) { return u.id === unitArg; })) TRACK_STATE.unitId = unitArg;
+    if (!TRACK_STATE.unitId || !D.units.some(function (u) { return u.id === TRACK_STATE.unitId; })) TRACK_STATE.unitId = D.units[0].id;
+    var m = computeMetrics();
+    var unit = D.units.filter(function (u) { return u.id === TRACK_STATE.unitId; })[0];
+    var um = m.units.filter(function (x) { return x.id === unit.id; })[0];
+    var allQs = unitPracticeItems(unit.id);
+    var filtered = allQs.filter(function (q) {
+      if (TRACK_STATE.type === "mcq" && q.kind !== "mcq") return false;
+      if (TRACK_STATE.type === "drill" && q.kind !== "formula_drill") return false;
+      if (TRACK_STATE.diff !== "all" && String(q.difficulty || "") !== TRACK_STATE.diff) return false;
+      if (TRACK_STATE.status === "unmastered" && isItemMastered(q)) return false;
+      return true;
+    });
+
+    var sidebar = m.units.map(function (u) {
+      return '<button type="button" class="unit-nav-btn" data-uid="' + esc(u.id) + '"' + (u.id === unit.id ? ' aria-current="true"' : "") + '>' +
+        '<span class="unit-nav-top"><span>' + esc(u.id + " · " + u.kind) + "</span><span>" + (u.completed ? "✓" : "○") + "</span></span>" +
+        '<span class="unit-nav-name">' + esc(u.title) + "</span>" +
+        '<span class="unit-nav-progress">Mastery ' + u.mastered + "/" + u.total + " (" + u.masteryPct.toFixed(0) + "%)</span></button>";
+    }).join("");
+
+    var unitFormulas = D.formulas.filter(function (f) { return f.unit === unit.id; });
+    var notesHtml = unit.markdown
+      ? '<div class="chapter-reader">' + mdInteractive(unit.markdown) + "</div>"
+      : (unitFormulas.length
+          ? '<p class="field-hint">Chapter Markdown not embedded yet — rebuild with <code>guide.py app</code> to read full notes here. Formulas in this chapter:</p>' +
+            unitFormulas.map(function (f) { return '<div class="formula-box"><strong>' + esc(f.id + " · " + f.name) + "</strong>" + tex(f.latex, true) + "</div>"; }).join("")
+          : '<p class="field-hint">No chapter notes embedded yet. Run <code>guide.py app</code> to refresh <code>data.js</code>.</p>');
+
+    var exCards = filtered.length ? filtered.map(function (q, idx) {
+      var res = TRACK_STATE.results[q.id];
+      var mastered = isItemMastered(q);
+      var diffLbl = q.difficulty === 1 ? "Easy" : q.difficulty === 2 ? "Medium" : q.difficulty === 3 ? "Hard" : "";
+      var typeLbl = q.kind === "mcq" ? "MCQ" : "Numeric Drill";
+      var body = "";
+      if (q.kind === "mcq") {
+        if (!TRACK_STATE.orders[q.id]) TRACK_STATE.orders[q.id] = shuffle([0, 1, 2, 3]);
+        var ord = TRACK_STATE.orders[q.id];
+        var draft = TRACK_STATE.drafts[q.id];
+        body = '<div class="exercise-prompt">' + md(q.question) + '</div><div class="mcq-options">' +
+          ord.map(function (oi) {
+            return '<label class="mcq-option-label"><input type="radio" name="tr-' + esc(q.id) + '" value="' + oi + '"' + (draft === oi ? " checked" : "") + "><div>" + md(q.options[oi]) + "</div></label>";
+          }).join("") + '</div><div class="row"><button class="btn-primary tr-sub-mcq" data-qid="' + esc(q.id) + '">Submit Answer</button>' +
+          '<label class="sure"><input type="checkbox" class="tr-sure" data-qid="' + esc(q.id) + '"> I\'m sure</label></div>';
+      } else {
+        if (!(q.id in TRACK_STATE.draws)) TRACK_STATE.draws[q.id] = varyNumeric(q.numeric);
+        var fresh = TRACK_STATE.draws[q.id];
+        var canVary = !!(q.numeric && q.numeric.expr && q.numeric.vary);
+        var inputsHtml = fresh ? '<p class="muted drill-inputs">Numbers this time: ' + Object.keys(fresh.values).map(function (k) {
+          var isV = fresh.varied && fresh.varied.indexOf(k) >= 0;
+          return isV ? "<strong>" + esc(k) + " = " + esc(String(fresh.values[k])) + "</strong>" : esc(k) + " = " + esc(String(fresh.values[k]));
+        }).join(" · ") + "</p>" : "";
+        body = '<div class="exercise-prompt">' + md(q.student_prompt) + "</div>" + inputsHtml +
+          '<div class="row"><input type="text" inputmode="decimal" class="tr-num" data-qid="' + esc(q.id) + '" placeholder="your answer" value="' + esc(TRACK_STATE.drafts[q.id] || "") + '">' +
+          '<button class="btn-primary tr-sub-drill" data-qid="' + esc(q.id) + '">Check Answer</button>' +
+          (canVary ? '<button class="tr-new-num" data-qid="' + esc(q.id) + '">New numbers</button>' : "") +
+          (hasAI() ? '<button class="tr-soc" data-qid="' + esc(q.id) + '">Socratic hint (AI)</button>' : "") +
+          '</div><div class="soc-box" id="tr-soc-' + esc(q.id) + '"></div>';
+      }
+      return '<article class="exercise-card" data-qid="' + esc(q.id) + '">' +
+        '<div class="exercise-header"><div class="row"><span class="qnum">' + (idx + 1) + ".</span><strong>" + esc(q.id) + "</strong>" +
+        '<span class="tag-badge badge-neutral">' + typeLbl + "</span>" +
+        (diffLbl ? '<span class="tag-badge badge-neutral">' + diffLbl + "</span>" : "") + "</div>" +
+        (mastered ? '<span class="tag-badge badge-success">✓ Mastered</span>' : '<span class="tag-badge badge-neutral">Unmastered</span>') + "</div>" +
+        body + '<div class="tr-fb" id="tr-fb-' + esc(q.id) + '">' + (res || "") + "</div></article>";
+    }).join("") : '<div class="card"><p class="field-hint" style="margin:0">No practice items match the current filters in ' + esc(unit.id) + ".</p></div>";
+
+    h('<div class="page-header"><div><h1 class="page-title">Study Track</h1>' +
+      '<p class="page-subtitle">Read each chapter side-by-side with its full practice &amp; drill bank.</p></div></div>' +
+      '<div class="curriculum-layout"><aside><div class="unit-sidebar">' + sidebar + "</div></aside>" +
+      '<div style="display:grid;gap:0.95rem;min-inline-size:0">' +
+        '<div class="card" style="display:grid;gap:0.6rem"><div class="row" style="justify-content:space-between;align-items:flex-start">' +
+          '<div><div class="field-hint">' + esc(unit.id + " · " + unit.kind) + (unit.source_files && unit.source_files.length ? " · " + esc(unit.source_files.join(", ")) : "") + "</div>" +
+          '<h2 style="margin:0.15rem 0 0;font-size:1.25rem">' + esc(unit.title) + "</h2></div>" +
+          '<div class="row"><button class="btn-sm ' + (um.completed ? "btn-success" : "") + '" id="tr-complete">' + (um.completed ? "✓ Completed" : "Mark Chapter Complete") + "</button>" +
+          '<button class="btn-sm btn-primary" id="tr-drill">Timed Drill on ' + esc(unit.id) + " →</button></div></div>" +
+          '<div class="progress-track"><div class="progress-fill ' + (um.masteryPct >= 80 ? "is-strong" : "") + '" style="inline-size:' + um.masteryPct.toFixed(1) + '%"></div></div>' +
+          '<div class="field-hint">Mastered: <strong>' + um.mastered + "/" + um.total + "</strong> (" + um.masteryPct.toFixed(0) + "%)</div></div>" +
+
+        '<div class="card"><div class="row" style="justify-content:space-between;margin-bottom:' + (TRACK_STATE.showNotes ? "0.6rem" : "0") + '">' +
+          '<h2 class="card-title" style="margin:0">Chapter Notes &amp; Worked Examples</h2>' +
+          '<button class="btn-sm" id="tr-toggle-notes">' + (TRACK_STATE.showNotes ? "Collapse Notes" : "Expand Notes") + "</button></div>" +
+          (TRACK_STATE.showNotes ? notesHtml : "") + "</div>" +
+
+        '<section><h2 style="margin:0">Practice Bank (' + filtered.length + (filtered.length !== allQs.length ? " of " + allQs.length : "") + ")</h2>" +
+          '<div class="filter-bar">' +
+            '<div class="field"><label>Type</label><select id="tr-f-type"><option value="all">All Types</option><option value="mcq"' + (TRACK_STATE.type === "mcq" ? " selected" : "") + '>MCQ Only</option><option value="drill"' + (TRACK_STATE.type === "drill" ? " selected" : "") + ">Numeric Drills</option></select></div>" +
+            '<div class="field"><label>Difficulty</label><select id="tr-f-diff"><option value="all">All</option><option value="1"' + (TRACK_STATE.diff === "1" ? " selected" : "") + '>Easy (1)</option><option value="2"' + (TRACK_STATE.diff === "2" ? " selected" : "") + '>Medium (2)</option><option value="3"' + (TRACK_STATE.diff === "3" ? " selected" : "") + ">Hard (3)</option></select></div>" +
+            '<div class="field"><label>Status</label><select id="tr-f-status"><option value="all">All</option><option value="unmastered"' + (TRACK_STATE.status === "unmastered" ? " selected" : "") + ">Unmastered Only</option></select></div>" +
+            '<button class="btn-sm" id="tr-f-reset">Reset</button></div>' +
+          exCards + "</section></div></div>");
+
+    on(".unit-nav-btn", "click", function (e) { TRACK_STATE.unitId = e.currentTarget.getAttribute("data-uid"); views.track(); });
+    on("#tr-complete", "click", function () {
+      S.completedUnits = S.completedUnits || {};
+      S.completedUnits[unit.id] = !S.completedUnits[unit.id];
+      save(); updateHeaderPills(); toast(S.completedUnits[unit.id] ? "Chapter marked complete" : "Chapter marked incomplete");
+      views.track();
+    });
+    on("#tr-drill", "click", function () { launchQuickUnitDrill(unit.id); });
+    on("#tr-toggle-notes", "click", function () { TRACK_STATE.showNotes = !TRACK_STATE.showNotes; views.track(); });
+    on("#tr-f-type", "change", function (e) { TRACK_STATE.type = e.target.value; views.track(); });
+    on("#tr-f-diff", "change", function (e) { TRACK_STATE.diff = e.target.value; views.track(); });
+    on("#tr-f-status", "change", function (e) { TRACK_STATE.status = e.target.value; views.track(); });
+    on("#tr-f-reset", "click", function () { TRACK_STATE.type = "all"; TRACK_STATE.diff = "all"; TRACK_STATE.status = "all"; views.track(); });
+
+    on(".tr-sub-mcq", "click", function (e) {
+      var qid = e.currentTarget.getAttribute("data-qid");
+      var q = D.items.filter(function (x) { return x.id === qid; })[0];
+      var checked = $view.querySelector('input[name="tr-' + qid + '"]:checked');
+      if (!checked) return toast("Select an option first");
+      var ans = +checked.value, right = ans === q.correct;
+      var sureEl = $view.querySelector('.tr-sure[data-qid="' + qid + '"]');
+      var sure = !!(sureEl && sureEl.checked);
+      TRACK_STATE.drafts[qid] = ans;
+      var st = S.mcq[qid] || { seen: 0, correct: 0 };
+      st.seen++; if (right) st.correct++; st.last = Date.now(); st.lastOk = right; st.lastAnswer = ans; st.lastSure = sure;
+      if (sure && !right) st.sureWrong = (st.sureWrong || 0) + 1;
+      S.mcq[qid] = st;
+      S.mastered[qid] = { ok: right, attempts: ((S.mastered[qid] || {}).attempts || 0) + 1, last: Date.now() };
+      logEvent("mcq", qid, right, sure ? { sure: true } : null);
+      save(); updateHeaderPills();
+      TRACK_STATE.results[qid] = renderMcqFeedback(q, ans, right, sure);
+      document.getElementById("tr-fb-" + qid).innerHTML = TRACK_STATE.results[qid];
+      toast(right ? "Correct! Mastery updated." : "Review the worked solution below.");
+    });
+
+    filtered.forEach(function (q) {
+      if (q.kind !== "formula_drill") return;
+      var inp = $view.querySelector('.tr-num[data-qid="' + q.id + '"]');
+      var subBtn = $view.querySelector('.tr-sub-drill[data-qid="' + q.id + '"]');
+      var newBtn = $view.querySelector('.tr-new-num[data-qid="' + q.id + '"]');
+      var socBtn = $view.querySelector('.tr-soc[data-qid="' + q.id + '"]');
+      var socBox = document.getElementById("tr-soc-" + q.id);
+      if (socBtn && socBox) {
+        attachSocratic(socBox, socBtn, function () {
+          var fresh = TRACK_STATE.draws[q.id];
+          return { course: D, formula: formula(q.formula_id), q: q, inputs: fresh ? fresh.values : (q.numeric && q.numeric.inputs) || {}, attempt: inp ? inp.value.trim() : "" };
+        });
+      }
+      function check() {
+        var val = parseNumInput(inp ? inp.value : "");
+        if (val === null) return toast("Enter a number first");
+        if (isNaN(val)) return toast("Enter a valid number");
+        TRACK_STATE.drafts[q.id] = inp.value.trim();
+        var fresh = TRACK_STATE.draws[q.id];
+        var want = fresh ? fresh.answer : q.numeric.answer;
+        var tol = q.numeric.tolerance != null ? q.numeric.tolerance : 0.01;
+        var okk = Math.abs(val - want) <= Math.max(tol, Math.abs(want) * 1e-6);
+        S.mastered[q.id] = { ok: okk, attempts: ((S.mastered[q.id] || {}).attempts || 0) + 1, last: Date.now() };
+        if (q.formula_id) creditAid(q.formula_id, okk);
+        logEvent("drill", q.id, okk);
+        save(); updateHeaderPills();
+        TRACK_STATE.results[q.id] = renderDrillFeedback(q, okk, want, !!fresh);
+        document.getElementById("tr-fb-" + q.id).innerHTML = TRACK_STATE.results[q.id];
+        toast(okk ? "Correct! Mastery updated." : "Expected " + (Math.round(want * 10000) / 10000));
+      }
+      if (subBtn) subBtn.addEventListener("click", check);
+      if (inp) inp.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); check(); } });
+      if (newBtn) newBtn.addEventListener("click", function () {
+        TRACK_STATE.draws[q.id] = varyNumeric(q.numeric);
+        TRACK_STATE.drafts[q.id] = "";
+        delete TRACK_STATE.results[q.id];
+        views.track();
+      });
+    });
+  };
+
+  // 3. Timed Test Arena (#test)
+  function syncArenaUnits() {
+    var ids = D.units.map(function (u) { return u.id; });
+    if (!ARENA.config.units.length || !ARENA.config.units.some(function (id) { return ids.indexOf(id) >= 0; })) {
+      ARENA.config.units = ids;
+    }
+  }
+  function buildArenaQuestions(unitIds, qtype, difficulty, count, weakFirst, ciOverride) {
+    var keep = CI;
+    if (ciOverride !== undefined) use(ciOverride);
+    var pool = D.items.filter(function (q) {
+      var isMcq = q.kind === "mcq";
+      var isDrill = q.kind === "formula_drill" && q.drill_type === "apply" && q.numeric;
+      if (!isMcq && !isDrill) return false;
+      if (qtype === "mcq" && !isMcq) return false;
+      if (qtype === "drill" && !isDrill) return false;
+      if (unitIds && unitIds.length && unitIds.indexOf(q.unit) < 0) return false;
+      if (difficulty && difficulty !== "mix" && String(q.difficulty || "") !== String(difficulty)) return false;
+      return true;
+    });
+    pool = shuffle(pool);
+    if (weakFirst) {
+      pool.sort(function (a, b) {
+        function sc(q) {
+          if (q.kind === "mcq") { var st = S.mcq[q.id]; return st ? (st.correct + 1) / (st.seen + 2 + 2 * (st.sureWrong || 0)) : 0.5; }
+          var m = S.mastered && S.mastered[q.id];
+          return m ? (m.ok ? 0.8 : 0.1) : 0.45;
+        }
+        return sc(a) - sc(b);
+      });
+    }
+    var chosen = pool.slice(0, count).map(function (q) {
+      return {
+        q: q, ci: CI,
+        order: q.kind === "mcq" ? shuffle([0, 1, 2, 3]) : null,
+        fresh: q.kind === "formula_drill" ? varyNumeric(q.numeric) : null
+      };
+    });
+    use(keep);
+    return chosen;
+  }
+  function startArenaSession(questions, opts) {
+    if (!questions.length) { toast("No questions match that selection"); return; }
+    var totalSec = Math.max(60, (opts.mins || 10) * 60);
+    ARENA.session = {
+      title: opts.title || "Timed Test",
+      mode: opts.mode || "custom_drill",
+      difficulty: opts.difficulty || "mix",
+      totalSec: totalSec,
+      startedMs: Date.now(),
+      endMs: opts.untimed ? 0 : Date.now() + totalSec * 1000,
+      questions: questions,
+      answers: {},
+      sure: {},
+      revealed: {},
+      isRelearn: !!opts.isRelearn,
+      isMixed: !!opts.isMixed,
+      isTimedExam: !!opts.isTimedExam
+    };
+    ARENA.currentIndex = 0;
+    ARENA.phase = "running";
+    if (!opts.untimed) startArenaTimer();
+    location.hash = "#test";
+    views.test();
+  }
+  function launchQuickUnitDrill(unitId) {
+    if (!unitId) { location.hash = "#test"; return; }
+    var qs = buildArenaQuestions([unitId], "all", "mix", 8, true);
+    if (!qs.length) { toast("No practice questions in " + unitId); return; }
+    startArenaSession(qs, { title: "Quick Drill · " + unitId, mode: "unit_drill", difficulty: "mix", mins: Math.max(5, qs.length) });
+  }
+  function finalizeArena(autoExpired) {
+    var s = ARENA.session;
+    if (!s) return;
+    stopArenaTimer();
+    var keep = CI, elapsedSec = Math.max(1, (Date.now() - s.startedMs) / 1000);
+    var ok = 0, sureWrong = 0, results = [];
+    s.questions.forEach(function (entry, i) {
+      use(entry.ci);
+      var q = entry.q, ans = s.answers[i], sure = !!s.sure[i], right = false, wantDisp = "";
+      if (q.kind === "mcq") {
+        right = ans === q.correct;
+        wantDisp = q.options[q.correct];
+        if (!s.isRelearn) {
+          var st = S.mcq[q.id] || { seen: 0, correct: 0 };
+          st.seen++; if (right) st.correct++; st.last = Date.now(); st.lastOk = right; st.lastAnswer = ans != null ? ans : -1; st.lastSure = sure;
+          if (sure && !right) { st.sureWrong = (st.sureWrong || 0) + 1; sureWrong++; }
+          S.mcq[q.id] = st;
+          S.mastered[q.id] = { ok: right, attempts: ((S.mastered[q.id] || {}).attempts || 0) + 1, last: Date.now() };
+          logEvent("mcq", q.id, right, sure ? { sure: true } : null);
+        } else {
+          logEvent("relearn", q.id, right);
+        }
+      } else {
+        var val = parseNumInput(ans);
+        var want = entry.fresh ? entry.fresh.answer : q.numeric.answer;
+        var tol = q.numeric.tolerance != null ? q.numeric.tolerance : 0.01;
+        right = val !== null && !isNaN(val) && Math.abs(val - want) <= Math.max(tol, Math.abs(want) * 1e-6);
+        wantDisp = String(Math.round(want * 10000) / 10000);
+        if (!s.isRelearn) {
+          S.mastered[q.id] = { ok: right, attempts: ((S.mastered[q.id] || {}).attempts || 0) + 1, last: Date.now() };
+          if (q.formula_id) creditAid(q.formula_id, right);
+          logEvent("drill", q.id, right);
+        } else {
+          logEvent("relearn", q.id, right);
+        }
+      }
+      if (right) ok++;
+      results.push({ entry: entry, course: D.course, ans: ans, sure: sure, right: right, wantDisp: wantDisp });
+      save();
+    });
+    use(keep);
+
+    var accPct = pct(ok, s.questions.length);
+    var speedQpm = Math.round((s.questions.length / (elapsedSec / 60)) * 100) / 100;
+    var summary = {
+      id: "T-" + Date.now(), date: today(), title: s.title, mode: s.mode, difficulty: s.difficulty,
+      score: ok, total: s.questions.length, accuracyPct: accPct,
+      elapsedSec: Math.round(elapsedSec), totalSec: s.totalSec, speedQpm: speedQpm,
+      sureWrong: sureWrong, autoExpired: !!autoExpired, isRelearn: s.isRelearn, results: results
+    };
+    if (!s.isRelearn && !s.isMixed) {
+      S.testHistory = S.testHistory || [];
+      S.testHistory.push({
+        id: summary.id, date: summary.date, mode: summary.mode, difficulty: summary.difficulty,
+        score: ok, total: s.questions.length, accuracyPct: accPct, speedQpm: speedQpm, elapsedSec: summary.elapsedSec
+      });
+      if (S.testHistory.length > 30) S.testHistory = S.testHistory.slice(-30);
+      if (s.isTimedExam) {
+        S.exams = S.exams || [];
+        S.exams.push({ date: today(), type: "timed arena", score: ok, max: s.questions.length, minutes: Math.round(elapsedSec / 60) });
+      }
+      save();
+    }
+    ARENA.reviewResult = summary;
+    playSound("paid");
+    ARENA.phase = "review";
+    ARENA.session = null;
+    updateHeaderPills();
+    if (location.hash === "#test") views.test(); else location.hash = "#test";
+  }
+
+  views.test = function () {
+    if (ARENA.phase === "running" && ARENA.session) return renderArenaRunning();
+    if (ARENA.phase === "review" && ARENA.reviewResult) return renderArenaReview();
+    if (ALL) return mixedTestView();
+    syncArenaUnits();
+    var cfg = ARENA.config;
+    var modes = [
+      { id: "quick_sprint", title: "Quick Sprint", desc: "8 mixed questions · 10 min", qtype: "all", count: 8, mins: 10 },
+      { id: "calc_sprint", title: "Calculation Sprint", desc: "8 numeric drills · 15 min", qtype: "drill", count: 8, mins: 15 },
+      { id: "mixed_mock", title: "Mixed Mock", desc: "20 questions across all units · 30 min", qtype: "all", count: 20, mins: 30 },
+      { id: "custom_drill", title: "Custom Drill", desc: "Pick exact units, type & timer", qtype: cfg.qtype, count: cfg.count, mins: cfg.mins }
+    ];
+    var hist = (S.testHistory || []).slice().reverse();
+    var ex = D.exam, fmt = (ex && ex.format) || {}, dur = +fmt.duration_min || 120;
+
+    h('<div class="page-header"><div><h1 class="page-title">Timed Test Arena</h1>' +
+      '<p class="page-subtitle">Configurable sprints, numeric drills, and exam mocks with live countdown timers and step-by-step walkthroughs.</p></div></div>' +
+
+      '<form id="arena-lobby" class="card" style="display:grid;gap:1rem">' +
+        '<h2 class="card-title" style="margin:0">Configure Your Session</h2>' +
+        '<fieldset><legend>1. Test Mode</legend><div class="lobby-mode-grid">' +
+          modes.map(function (m) {
+            return '<label class="mode-card-label"><span class="row"><input type="radio" name="mode" value="' + m.id + '"' + (cfg.mode === m.id ? " checked" : "") + "><strong>" + m.title + '</strong></span><span class="field-hint">' + m.desc + "</span></label>";
+          }).join("") + "</div></fieldset>" +
+
+        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(16rem,1fr));gap:0.9rem">' +
+          '<fieldset><legend>2. Difficulty</legend><div class="pill-group">' +
+            [["mix", "Mix"], ["1", "Easy"], ["2", "Medium"], ["3", "Hard"]].map(function (d) {
+              return '<label class="choice-pill"><input type="radio" name="diff" value="' + d[0] + '"' + (String(cfg.difficulty) === d[0] ? " checked" : "") + "><span>" + d[1] + "</span></label>";
+            }).join("") + "</div></fieldset>" +
+          '<fieldset><legend>3. Question Type</legend><div class="pill-group">' +
+            [["all", "All"], ["mcq", "MCQ Only"], ["drill", "Numeric Drills"]].map(function (t) {
+              return '<label class="choice-pill"><input type="radio" name="qtype" value="' + t[0] + '"' + (cfg.qtype === t[0] ? " checked" : "") + "><span>" + t[1] + "</span></label>";
+            }).join("") + "</div></fieldset></div>" +
+
+        '<fieldset><legend>4. Chapters</legend><div class="row" style="margin-bottom:0.5rem"><button type="button" class="btn-sm" id="u-all">Select All</button><button type="button" class="btn-sm" id="u-none">Clear</button></div>' +
+          '<div class="pill-group">' + D.units.map(function (u) {
+            return '<label class="choice-pill"><input type="checkbox" class="u-cb" value="' + esc(u.id) + '"' + (cfg.units.indexOf(u.id) >= 0 ? " checked" : "") + "><span>" + esc(u.id) + "</span></label>";
+          }).join("") + "</div></fieldset>" +
+
+        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));gap:0.9rem;align-items:end">' +
+          '<div class="field"><label for="a-count">Questions (1–50)</label><input type="number" id="a-count" min="1" max="50" value="' + cfg.count + '"></div>' +
+          '<div class="field"><label for="a-mins">Duration (min)</label><input type="number" id="a-mins" min="1" max="180" value="' + cfg.mins + '"></div>' +
+          '<div class="field"><span class="field-hint" style="font-weight:600">Quick Presets</span><div class="pill-group">' +
+            [2, 5, 15, 30, 60].map(function (m) { return '<button type="button" class="btn-sm preset-min" data-m="' + m + '">' + m + "m</button>"; }).join("") + "</div></div></div>" +
+
+        '<div class="row" style="justify-content:space-between">' +
+          '<div class="row"><label class="check"><input type="checkbox" id="a-weak"' + (cfg.weakFirst ? " checked" : "") + '> Prioritise weak items</label>' +
+          '<label class="check"><input type="checkbox" id="cover-opts"' + (SET.coverOpts ? " checked" : "") + "> Cover choices first</label></div>" +
+          '<button type="submit" class="btn-primary">Start Timed Test</button></div></form>' +
+
+      (ex ? '<div class="card"><div class="row" style="justify-content:space-between"><div><h3 style="margin:0">Written Mock Exam</h3><p class="field-hint" style="margin:0.2rem 0 0">' + esc(fmt.structure || "Full exam model") + " · " + dur + " min</p></div><button id=\"start-written\" class=\"btn-primary\">Start Written (" + dur + " min)</button></div></div>" : "") +
+
+      '<div class="card"><h2 class="card-title" style="margin-top:0">Recent Timed Test History</h2>' +
+        (hist.length ? '<div class="table-wrap"><table class="data-table"><thead><tr><th>Date</th><th>Mode</th><th>Difficulty</th><th>Score</th><th>Accuracy</th><th>Speed</th></tr></thead><tbody>' +
+          hist.map(function (x) {
+            return "<tr><td>" + esc(x.date) + "</td><td><code>" + esc(x.mode) + "</code></td><td>" + esc(x.difficulty) + "</td><td>" + x.score + "/" + x.total + "</td><td><strong>" + Number(x.accuracyPct || 0).toFixed(1) + "%</strong></td><td>" + Number(x.speedQpm || 0).toFixed(2) + " Q/min</td></tr>";
+          }).join("") + "</tbody></table></div>"
+          : '<p class="field-hint" style="margin:0">No timed tests completed yet.</p>') + "</div>");
+
+    on('input[name="mode"]', "change", function (e) {
+      var m = modes.filter(function (x) { return x.id === e.target.value; })[0];
+      if (!m) return;
+      cfg.mode = m.id; cfg.qtype = m.qtype; cfg.count = m.count; cfg.mins = m.mins;
+      views.test();
+    });
+    on("#u-all", "click", function () { $view.querySelectorAll(".u-cb").forEach(function (c) { c.checked = true; }); });
+    on("#u-none", "click", function () { $view.querySelectorAll(".u-cb").forEach(function (c) { c.checked = false; }); });
+    on(".preset-min", "click", function (e) { $view.querySelector("#a-mins").value = e.currentTarget.getAttribute("data-m"); });
+    on("#cover-opts", "change", function (e) { SET.coverOpts = !!e.target.checked; saveSettings(); });
+    on("#start-written", "click", function () { writtenExam(ex, dur); });
+    on("#arena-lobby", "submit", function (e) {
+      e.preventDefault();
+      cfg.difficulty = ($view.querySelector('input[name="diff"]:checked') || {}).value || "mix";
+      cfg.qtype = ($view.querySelector('input[name="qtype"]:checked') || {}).value || "all";
+      cfg.units = Array.prototype.slice.call($view.querySelectorAll(".u-cb:checked")).map(function (c) { return c.value; });
+      cfg.count = Math.max(1, Math.min(50, +$view.querySelector("#a-count").value || 8));
+      cfg.mins = Math.max(1, Math.min(180, +$view.querySelector("#a-mins").value || 10));
+      cfg.weakFirst = !!$view.querySelector("#a-weak").checked;
+      SET.coverOpts = !!$view.querySelector("#cover-opts").checked; saveSettings();
+      if (!cfg.units.length) return toast("Select at least one chapter");
+      var qs = buildArenaQuestions(cfg.units, cfg.qtype, cfg.difficulty, cfg.count, cfg.weakFirst);
+      if (!qs.length) return toast("No questions match those filters");
+      startArenaSession(qs, { title: cfg.mode.replace("_", " "), mode: cfg.mode, difficulty: cfg.difficulty, mins: cfg.mins, isTimedExam: cfg.mode === "mixed_mock" });
+    });
+  };
+
+  function renderArenaRunning() {
+    var s = ARENA.session, qs = s.questions, idx = Math.max(0, Math.min(ARENA.currentIndex, qs.length - 1));
+    ARENA.currentIndex = idx;
+    var entry = qs[idx], q = entry.q, keep = CI;
+    use(entry.ci);
+    var savedAns = s.answers[idx];
+    var answeredCount = qs.filter(function (_, i) { var a = s.answers[i]; return a !== undefined && a !== null && String(a).trim() !== ""; }).length;
+    var pills = qs.map(function (_, i) {
+      var a = s.answers[i], has = a !== undefined && a !== null && String(a).trim() !== "";
+      return '<button type="button" class="q-nav-pill' + (has ? " is-answered" : "") + '" data-qi="' + i + '"' + (i === idx ? ' aria-current="true"' : "") + ">" + (i + 1) + "</button>";
+    }).join("");
+
+    var cover = !!(SET.coverOpts && q.kind === "mcq" && !s.isRelearn && !s.revealed[idx]);
+    var inputHtml = "";
+    if (q.kind === "mcq") {
+      var optsHtml = '<div class="mcq-options">' + entry.order.map(function (oi, k) {
+        return '<label class="mcq-option-label"><input type="radio" name="ar-mcq" value="' + oi + '"' + (savedAns === oi ? " checked" : "") + "><div><strong>" + "ABCD"[k] + ".</strong> " + mdi(q.options[oi]) + "</div></label>";
+      }).join("") + '</div><label class="sure"><input type="checkbox" id="ar-sure"' + (s.sure[idx] ? " checked" : "") + "> I'm sure</label>";
+      inputHtml = md(q.question) + (cover
+        ? '<div class="cover-box" id="ar-cov"><input type="text" class="scratch" placeholder="(optional) predict the answer or method first"><button type="button" id="ar-reveal">Show choices</button></div><div id="ar-opts" hidden>' + optsHtml + "</div>"
+        : optsHtml);
+    } else {
+      var fresh = entry.fresh;
+      var inputsHtml = fresh ? '<p class="muted drill-inputs">Numbers this time: ' + Object.keys(fresh.values).map(function (k) {
+        var isV = fresh.varied && fresh.varied.indexOf(k) >= 0;
+        return isV ? "<strong>" + esc(k) + " = " + esc(String(fresh.values[k])) + "</strong>" : esc(k) + " = " + esc(String(fresh.values[k]));
+      }).join(" · ") + "</p>" : "";
+      inputHtml = md(q.student_prompt) + inputsHtml + '<div class="field" style="max-inline-size:20rem"><label for="ar-num">Your Numeric Answer</label><input type="text" inputmode="decimal" id="ar-num" placeholder="e.g. 30.84 or 30,84" value="' + esc(savedAns != null ? savedAns : "") + '"></div>';
+    }
+    var metaLine = (HUB ? esc(D.course) + " · " : "") + esc(unitTitle(q.unit)) + " · " + (q.kind === "mcq" ? "MCQ" : "Numeric Drill");
+    use(keep);
+
+    h('<div class="page-header"><div><h1 class="page-title">' + esc(s.title) + '</h1><p class="page-subtitle">Question ' + (idx + 1) + " of " + qs.length + "</p></div></div>" +
+      '<div class="test-topbar"><div class="row"><strong>Time Left:</strong><span id="arena-countdown-clock" class="timer-display">' + (s.endMs ? formatClock((s.endMs - Date.now()) / 1000) : "∞") + "</span></div>" +
+      '<div class="arena-progress-group"><span class="arena-progress-label" id="ar-prog-lbl">Answered ' + answeredCount + " of " + qs.length + '</span><progress class="arena-progress" id="ar-prog" max="' + qs.length + '" value="' + answeredCount + '"></progress></div>' +
+      '<button type="button" class="btn-primary" id="ar-submit">Submit Test</button></div>' +
+      '<div class="q-nav-pills">' + pills + "</div>" +
+      '<article class="exercise-card"><div class="exercise-header"><div class="row"><h2 style="margin:0">Q' + (idx + 1) + '</h2><span class="tag-badge badge-neutral">' + metaLine + "</span></div></div>" +
+        inputHtml +
+        '<div class="row" style="justify-content:space-between;padding-top:0.6rem;border-top:1px solid var(--border)">' +
+          '<button type="button" id="ar-prev"' + (idx === 0 ? " disabled" : "") + ">← Previous</button>" +
+          '<span class="field-hint">Question ' + (idx + 1) + " of " + qs.length + "</span>" +
+          '<button type="button" id="ar-next"' + (idx === qs.length - 1 ? " disabled" : "") + ">Next →</button></div>" +
+        '<div class="shortcut-hint-bar"><span><code>1–4</code> / <code>A–D</code> select MCQ</span><span>· <code>Enter</code> next numeric</span><span>· <code>Alt+←/→</code> prev/next</span></div></article>');
+
+    function syncProgress() {
+      var n = qs.filter(function (_, i) { var a = s.answers[i]; return a !== undefined && a !== null && String(a).trim() !== ""; }).length;
+      var bar = document.getElementById("ar-prog"), lbl = document.getElementById("ar-prog-lbl");
+      if (bar) bar.value = n;
+      if (lbl) lbl.textContent = "Answered " + n + " of " + qs.length;
+      var p = $view.querySelector('.q-nav-pill[data-qi="' + idx + '"]');
+      var has = s.answers[idx] !== undefined && s.answers[idx] !== null && String(s.answers[idx]).trim() !== "";
+      if (p) p.classList.toggle("is-answered", has);
+    }
+    on("#ar-reveal", "click", function () { s.revealed[idx] = true; renderArenaRunning(); });
+    on('input[name="ar-mcq"]', "change", function (e) { s.answers[idx] = +e.target.value; syncProgress(); });
+    on("#ar-sure", "change", function (e) { s.sure[idx] = !!e.target.checked; });
+    on("#ar-num", "input", function (e) { s.answers[idx] = e.target.value; syncProgress(); });
+    on("#ar-num", "keydown", function (e) {
+      if (e.key === "Enter") { e.preventDefault(); if (idx < qs.length - 1) { ARENA.currentIndex++; renderArenaRunning(); } else document.getElementById("ar-submit").focus(); }
+    });
+    on(".q-nav-pill", "click", function (e) { ARENA.currentIndex = +e.currentTarget.getAttribute("data-qi"); renderArenaRunning(); });
+    on("#ar-prev", "click", function () { if (idx > 0) { ARENA.currentIndex--; renderArenaRunning(); } });
+    on("#ar-next", "click", function () { if (idx < qs.length - 1) { ARENA.currentIndex++; renderArenaRunning(); } });
+    on("#ar-submit", "click", function () {
+      var unanswered = qs.length - qs.filter(function (_, i) { var a = s.answers[i]; return a !== undefined && a !== null && String(a).trim() !== ""; }).length;
+      if (unanswered > 0 && !confirm(unanswered + " question(s) are unanswered. Submit anyway?")) return;
+      finalizeArena(false);
+    });
+    KEY_HANDLER = function (e) {
+      if (e.altKey && e.key === "ArrowLeft" && idx > 0) { e.preventDefault(); ARENA.currentIndex--; renderArenaRunning(); return; }
+      if (e.altKey && e.key === "ArrowRight" && idx < qs.length - 1) { e.preventDefault(); ARENA.currentIndex++; renderArenaRunning(); return; }
+      if (q.kind === "mcq" && !s.revealed[idx] && cover) return;
+      if (q.kind === "mcq") {
+        var map = { "1": 0, "2": 1, "3": 2, "4": 3, a: 0, b: 1, c: 2, d: 3 };
+        var k = map[String(e.key || "").toLowerCase()];
+        if (k !== undefined && entry.order[k] !== undefined) {
+          var rad = $view.querySelector('input[name="ar-mcq"][value="' + entry.order[k] + '"]');
+          if (rad) { e.preventDefault(); rad.checked = true; s.answers[idx] = entry.order[k]; syncProgress(); }
+        }
+      }
+    };
+  }
+
+  function renderArenaReview() {
+    var r = ARENA.reviewResult, missed = r.results.filter(function (x) { return !x.right; });
+    var byUnit = {};
+    r.results.forEach(function (x) {
+      var u = x.entry.q.unit;
+      if (!byUnit[u]) byUnit[u] = { id: u, ok: 0, n: 0 };
+      byUnit[u].n++; if (x.right) byUnit[u].ok++;
+    });
+    var unitRows = Object.keys(byUnit).sort().map(function (k) {
+      var u = byUnit[k], p = pct(u.ok, u.n);
+      return "<tr><td><strong>" + esc(u.id) + "</strong></td><td>" + u.ok + " / " + u.n + '</td><td><span class="tag-badge ' + (p >= 80 ? "badge-success" : p >= 50 ? "badge-warning" : "badge-danger") + '">' + p + "%</span></td></tr>";
+    }).join("");
+    var weakUnit = Object.keys(byUnit).map(function (k) { return byUnit[k]; }).sort(function (a, b) { return (a.ok / a.n) - (b.ok / b.n); })[0];
+
+    var cards = r.results.map(function (x, i) {
+      var q = x.entry.q;
+      var fb = q.kind === "mcq"
+        ? renderMcqFeedback(q, x.ans, x.right, x.sure)
+        : renderDrillFeedback(q, x.right, x.entry.fresh ? x.entry.fresh.answer : q.numeric.answer, !!x.entry.fresh);
+      return '<article class="exercise-card"><div class="exercise-header"><div class="row"><span class="qnum">' + (i + 1) + ".</span><strong>" + esc(q.id) + "</strong>" +
+        '<span class="tag-badge badge-neutral">' + esc(q.unit) + '</span><span class="tag-badge ' + (x.right ? "badge-success" : "badge-danger") + '">' + (x.right ? "✓ Correct" : "✕ Incorrect") + "</span>" +
+        (x.sure && !x.right ? '<span class="tag-badge badge-danger">Sure but wrong</span>' : "") + "</div>" +
+        '<span class="field-hint">Your answer: <code>' + esc(x.ans != null && x.ans !== "" ? (q.kind === "mcq" ? q.options[x.ans] : x.ans) : "(blank)") + "</code></span></div>" +
+        (q.kind === "mcq" ? md(q.question) : md(q.student_prompt)) + fb +
+        (hasAI() && q.kind === "mcq" ? '<div class="row"><button class="btn-sm ar-ai" data-i="' + i + '">Explain it differently (AI)</button></div><div id="ar-ai-' + i + '"></div>' : "") + "</article>";
+    }).join("");
+
+    h('<div class="page-header"><div><h1 class="page-title">Test Review</h1><p class="page-subtitle">' + esc(r.title) + (r.autoExpired ? " · Auto-submitted at 00:00" : "") +
+      (r.sureWrong ? " · <strong>" + r.sureWrong + " sure-but-wrong answer(s): read those first!</strong>" : "") +
+      (r.isRelearn ? " · (Relearn retries do not affect accuracy or calibration.)" : "") + "</p></div>" +
+      '<div class="row">' + (missed.length ? '<button class="btn-primary" id="rv-relearn">Retry ' + missed.length + " missed (Relearn)</button>" : "") +
+      '<button id="rv-lobby">Back to Lobby</button><button id="rv-home">Dashboard</button></div></div>' +
+      '<section class="kpi-strip" style="margin-bottom:1rem">' +
+        kpiCard("Score Earned", r.score + " / " + r.total, r.isRelearn ? "Relearn session" : "Recorded in history") +
+        kpiCard("Accuracy", r.accuracyPct + "%", r.score + " of " + r.total + " correct") +
+        kpiCard("Time Elapsed", formatClock(r.elapsedSec), "Limit " + formatClock(r.totalSec)) +
+        kpiCard("Speed", r.speedQpm.toFixed(2), "Questions / min") + "</section>" +
+      '<div class="card"><h2 class="card-title" style="margin-top:0">Performance by Chapter</h2><div class="table-wrap"><table class="data-table"><thead><tr><th>Unit</th><th>Correct</th><th>Accuracy</th></tr></thead><tbody>' + unitRows + "</tbody></table></div>" +
+      (weakUnit && !ALL ? '<div class="weakest-unit-callout" style="margin-top:0.85rem"><span><strong>Focus: ' + esc(weakUnit.id) + "</strong> (" + weakUnit.ok + "/" + weakUnit.n + ' correct)</span><div class="row"><button class="btn-sm" id="rv-study-w">Review ' + esc(weakUnit.id) + '</button><button class="btn-sm btn-primary" id="rv-drill-w">Drill ' + esc(weakUnit.id) + " →</button></div></div>" : "") + "</div>" +
+      '<h2 style="margin:1rem 0 0.65rem">Question-by-Question Walkthroughs</h2>' + cards);
+
+    on("#rv-relearn", "click", function () {
+      var retryQs = missed.map(function (x) {
+        return { q: x.entry.q, ci: x.entry.ci, order: x.entry.q.kind === "mcq" ? shuffle([0, 1, 2, 3]) : null, fresh: x.entry.q.kind === "formula_drill" ? varyNumeric(x.entry.q.numeric) : null };
+      });
+      startArenaSession(retryQs, { title: "Relearn", mode: "relearn", difficulty: "mix", untimed: true, isRelearn: true });
+    });
+    on("#rv-lobby", "click", function () { ARENA.phase = "lobby"; ARENA.reviewResult = null; views.test(); });
+    on("#rv-home", "click", function () { location.hash = "#home"; });
+    on("#rv-study-w", "click", function () { location.hash = "#track/" + encodeURIComponent(weakUnit.id); });
+    on("#rv-drill-w", "click", function () { launchQuickUnitDrill(weakUnit.id); });
+    on(".ar-ai", "click", function (e) {
+      var i = +e.currentTarget.getAttribute("data-i"), x = r.results[i], q = x.entry.q;
+      var courseObj = COURSES[x.entry.ci] || D, out = document.getElementById("ar-ai-" + i);
+      e.currentTarget.disabled = true; out.innerHTML = busyHint("Thinking…", "breathing");
+      var mine = x.ans != null && x.ans !== "" ? q.options[x.ans] : "(no answer)";
+      ai("You are a patient tutor for '" + courseObj.course + "'. Explain in " + langName(courseObj) + " in under 180 words with a fresh analogy or simpler numeric example. Use $...$ for math.",
+        [{ role: "user", text: "Question:\n" + q.question + "\nCorrect: " + q.options[q.correct] + "\nI chose: " + mine + "\nSolution:\n" + q.explanation }])
+        .then(function (txt) { out.innerHTML = '<div class="solution">' + md(txt) + "</div>"; })
+        .catch(function (err) { out.innerHTML = '<span class="tag-badge badge-danger">' + esc(err.message) + "</span>"; e.currentTarget.disabled = false; });
+    });
+  }
+
+  // ---------- Written Mock Exam (#exam or Lobby button) ----------
+  function splitExam(markdown) {
+    var m = markdown.match(/^#{1,3}\s*(Rezolvare|Solu[tț]i|Barem|Answer|Marking|Worked\s+solution|Grading|Rubric)/im);
+    var q = m ? markdown.slice(0, m.index) : markdown, sol = m ? markdown.slice(m.index) : "";
+    q = q.replace(/^#\s.*\n/, "");
+    var parts = [], re = /^##\s+(.+?)\(\s*(\d+(?:[.,]\d+)?)\s*(?:p(?:ct|uncte|ts?|oints?)?|marks?)\s*\)/gim, x;
+    while ((x = re.exec(q))) parts.push({ title: x[1].trim(), pts: parseFloat(x[2].replace(",", ".")) });
+    return { questions: q, solutions: sol, parts: parts };
+  }
+  function writtenExam(ex, dur) {
+    var e = splitExam(ex.markdown), t0 = Date.now(), end = Date.now() + dur * 60000;
+    stopTimer();
+    h('<div class="page-header"><div><h1 class="page-title">Written Mock Exam · ' + esc(D.course) + '</h1><p class="page-subtitle">Work on paper with no notes.</p></div></div>' +
+      '<div class="timer" id="timer"></div><div class="card exam-paper">' + md(e.questions) + '</div><div class="row"><span class="spacer"></span><button class="btn-primary" id="finish">I\'m done: show solutions</button></div>');
+    function tick() {
+      var el = document.getElementById("timer"), left = Math.max(0, end - Date.now());
+      if (el) { el.textContent = "⏱ " + formatClock(left / 1000); el.classList.toggle("low", left < 5 * 60000); }
+      if (left <= 0) { stopTimer(); toast("Time is up: pens down"); finish(); }
+    }
+    tick(); TIMER = setInterval(tick, 1000);
+    on("#finish", "click", function () { if (confirm("Finish the exam and see the solutions?")) finish(); });
+    function finish() {
+      stopTimer();
+      var used = Math.round((Date.now() - t0) / 60000), parts = e.parts.length ? e.parts : [{ title: "Whole exam", pts: 10 }];
+      var max = parts.reduce(function (a, p) { return a + p.pts; }, 0);
+      h('<h1>Mark Your Exam</h1><p class="sub">Time used: ' + used + " of " + dur + ' min. Enter your points below.</p>' +
+        '<details class="aid"><summary>Show exam questions</summary><div class="exam-paper">' + md(e.questions) + "</div></details>" +
+        '<div class="card chapter-reader">' + mdInteractive(e.solutions || "*No solutions section found.*") + "</div>" +
+        '<div class="card"><h3>Your Points</h3><table>' + parts.map(function (p, i) {
+          return "<tr><td>" + esc(p.title) + '</td><td><input type="number" class="pts" data-i="' + i + '" min="0" max="' + p.pts + '" step="0.25" style="width:90px"> / ' + p.pts + "</td></tr>";
+        }).join("") + '</table><div class="row" style="margin-top:0.75rem"><button class="btn-primary" id="save-exam">Save My Score</button></div></div>');
+      on("#save-exam", "click", function () {
+        var score = 0; $view.querySelectorAll(".pts").forEach(function (inp) { score += Math.min(+inp.max, Math.max(0, +inp.value || 0)); });
+        (S.exams = S.exams || []).push({ date: today(), type: "written", score: score, max: max, minutes: used });
+        save(); updateHeaderPills(); toast("Saved: " + score + " / " + max); ARENA.phase = "lobby"; location.hash = "#test";
+      });
+    }
+  }
+  views.exam = function () {
+    if (D.exam) writtenExam(D.exam, +((D.exam.format || {}).duration_min) || 120);
+    else { ARENA.phase = "lobby"; views.test(); }
+  };
+
+  // 4. Active Recall (#recall) — FSRS-6 + chapter filter + keyboard shortcuts
+  function mixedDue() {
+    var keep = CI, lists = COURSES.map(function (_, i) { use(i); return shuffle(dueCards()).map(function (c) { c.ci = i; return c; }); });
+    use(keep);
+    var out = [], more = true;
+    for (var k = 0; more; k++) { more = false; lists.forEach(function (l) { if (k < l.length) { out.push(l[k]); more = true; } }); }
+    return out;
+  }
+  views.recall = function (unitArg) {
+    var selectedUnit = unitArg || "", home = CI;
+    function startQueue(uf) {
+      selectedUnit = uf || "";
+      var queue = ALL ? mixedDue() : shuffle(dueCards(selectedUnit)), done = 0, right = 0, unitOpts = "";
+      if (!ALL) {
+        var ac = allCards(), unitsWithCards = D.units.filter(function (u) { return ac.some(function (c) { return c.unit === u.id; }); });
+        if (unitsWithCards.length > 1) {
+          unitOpts = '<div class="filter-bar"><div class="field"><label>Chapter</label><select id="recall-unit"><option value="">All chapters</option>' +
+            unitsWithCards.map(function (u) {
+              return '<option value="' + esc(u.id) + '"' + (u.id === selectedUnit ? " selected" : "") + ">" + esc(u.id + " · " + u.title) + " (" + dueCards(u.id).length + " due)</option>";
+            }).join("") + "</select></div></div>";
+        }
+      }
+      if (!queue.length) {
+        KEY_HANDLER = null;
+        h('<h1 class="page-title">Active Recall (FSRS-6)</h1>' + unitOpts + '<div class="card empty">Nothing due. Come back tomorrow, or raise "new cards per day" in Settings.</div>');
+        on("#recall-unit", "change", function (e) { startQueue(e.target.value); });
+        return;
+      }
+      function next() {
+        if (!queue.length) {
+          KEY_HANDLER = null;
+          h('<div class="card"><h1>Done for now</h1><p class="sub">' + done + " cards · " + pct(right, done) + '% recalled</p><button class="btn-primary" id="rc-home">Back to Dashboard</button></div>');
+          on("#rc-home", "click", function () { location.hash = "#home"; });
+          return;
+        }
+        var c = queue[0], cardCi = c.ci !== undefined ? c.ci : CI, flipped = false;
+        if (c.ci !== undefined) use(c.ci);
+        var isNew = !S.cards[c.id], courseLbl = HUB ? esc(D.course) + " · " : "", unitLbl = esc(unitTitle(c.unit));
+        var backHtml = md(c.back), cst = S.cards[c.id];
+        var leechHtml = (cst && cst.lapses >= LEECH)
+          ? '<p class="tag-badge badge-warning" style="white-space:normal;margin-top:0.6rem">Forgotten ' + cst.lapses + " times: " + (c.formulaId ? '<a href="#formula/' + encodeURIComponent(c.formulaId) + '" class="open-faid" data-ci="' + cardCi + '" data-fid="' + esc(c.formulaId) + '">try a different memory aid</a>' : "rephrase it in your own words") + ".</p>"
+          : "";
+        var previews = [0, 1, 2, 3].map(function (g) { return previewLabel(c, g); });
+        if (ALL) use(home);
+        h('<h1 class="page-title">Active Recall (FSRS-6)</h1>' + unitOpts + '<p class="sub">' + queue.length + " left · recall before flipping.</p>" +
+          '<div class="card"><div class="field-hint">' + courseLbl + unitLbl + (isNew ? ' · <span class="tag-badge badge-accent">new</span>' : "") + '</div><div class="card-face">' + md(c.front) + "</div>" +
+          '<textarea id="attempt" style="min-height:68px" placeholder="(optional) type your answer before flipping"></textarea>' +
+          '<div id="back"></div><div class="row" id="btns" style="margin-top:0.75rem"><button class="btn-primary" id="flip">Show answer <kbd>Space</kbd></button></div></div>' +
+          (c.formulaId ? '<p class="field-hint">Struggling with this formula? <a href="#formula/' + encodeURIComponent(c.formulaId) + '" class="open-faid" data-ci="' + cardCi + '" data-fid="' + esc(c.formulaId) + '">Open its memory aids</a>.</p>' : ""));
+        on("#recall-unit", "change", function (e) { startQueue(e.target.value); });
+        function wireFaid() {
+          on(".open-faid", "click", function (e) {
+            e.preventDefault();
+            var ci = +e.currentTarget.getAttribute("data-ci"), fid = e.currentTarget.getAttribute("data-fid");
+            if (ALL) selectCourse(ci);
+            location.hash = "#formula/" + encodeURIComponent(fid);
+          });
+        }
+        wireFaid();
+        function doFlip() {
+          if (flipped) return;
+          flipped = true;
+          $view.querySelector("#back").innerHTML = '<hr style="border:0;border-top:1px solid var(--border);margin:0.85rem 0"><div class="card-face">' + backHtml + '</div><div class="field-hint">' + esc(c.source || "") + "</div>" + leechHtml;
+          $view.querySelector("#btns").innerHTML =
+            '<button class="bad" data-g="0">Again · ' + previews[0] + ' <kbd>1</kbd></button>' +
+            '<button data-g="1">Hard · ' + previews[1] + ' <kbd>2</kbd></button>' +
+            '<button class="good" data-g="2">Good · ' + previews[2] + ' <kbd>3</kbd></button>' +
+            '<button data-g="3">Easy · ' + previews[3] + ' <kbd>4</kbd></button>';
+          wireFaid();
+          on("[data-g]", "click", function (e) {
+            var g = +e.currentTarget.getAttribute("data-g");
+            if (c.ci !== undefined) use(c.ci);
+            review(c, g); done++; if (g >= 2) right++;
+            if (ALL) use(home);
+            queue.shift(); if (g === 0) queue.push(c);
+            next();
+          });
+        }
+        on("#flip", "click", doFlip);
+        KEY_HANDLER = function (e) {
+          if (!flipped && (e.code === "Space" || e.key === " ")) { e.preventDefault(); doFlip(); }
+          else if (flipped && (e.key === "1" || e.key === "2" || e.key === "3" || e.key === "4")) {
+            var btn = $view.querySelector('[data-g="' + (+e.key - 1) + '"]');
+            if (btn) { e.preventDefault(); btn.click(); }
+          }
+        };
+      }
+      next();
+    }
+    startQueue(selectedUnit);
+  };
+
+  // 5. Feynman (#feynman)
+  views.feynman = function () {
+    var list = items("feynman");
+    if (!list.length) return h('<div class="card empty">No Feynman topics in this course yet.</div>');
+    var byUnit = {};
+    list.forEach(function (q) { (byUnit[q.unit] = byUnit[q.unit] || []).push(q); });
+    h('<div class="page-header"><div><h1 class="page-title">Feynman Technique</h1><p class="page-subtitle">Role reversal: a confused student asks, and <strong>you</strong> explain as the professor. ' +
+      (hasAI() ? "Live AI mode is on." : "Offline mode — add an API key in Settings for a live student.") + "</p></div></div>" +
+      Object.keys(byUnit).map(function (u) {
+        return "<h2>" + esc(unitTitle(u)) + '</h2><div class="grid">' + byUnit[u].map(function (q) {
+          var st = S.feynman[q.id];
+          return '<div class="stat"><h3>' + mdi(q.concept) + '</h3><div class="field-hint">' + mdi(q.student_prompt) + '</div><div class="row" style="margin-top:0.65rem">' +
+            (st ? '<span class="tag-badge ' + (st.best >= 80 ? "badge-success" : st.best >= 50 ? "badge-warning" : "badge-danger") + '">best ' + st.best + "%</span>" : '<span class="tag-badge badge-neutral">new</span>') +
+            '<span class="spacer"></span><button class="btn-sm btn-primary go" data-id="' + esc(q.id) + '">Explain</button></div></div>';
+        }).join("") + "</div>";
+      }).join(""));
+    on(".go", "click", function (e) { feynmanSession(D.items.filter(function (q) { return q.id === e.currentTarget.getAttribute("data-id"); })[0]); });
+  };
+  function feynmanSystem(q) {
+    return "You are role-playing a university student in '" + D.course + "'. Persona: " + (q.persona || "curious second-year student") +
+      ". The user is the PROFESSOR explaining: " + q.concept + ". Stay in character. Reply in " + langName(D) + ", max 70 words, one question at a time. " +
+      "Within three turns, state ONE misconception as if you believed it. Never explain the concept yourself.\nHidden reference:\nKey points: " + q.must_cover.join("; ") +
+      "\nMisconceptions: " + (q.misconceptions || []).map(function (m) { return m.claim; }).join("; ") + "\nFollow-ups: " + (q.follow_ups || []).join("; ");
+  }
+  function feynmanSession(q) {
+    var turns = [{ role: "model", text: q.student_prompt }];
+    function draw() {
+      h('<div class="row" style="margin-bottom:0.5rem"><a href="#feynman">← All topics</a></div><h1>' + mdi(q.concept) + '</h1><p class="sub">' + esc(unitTitle(q.unit)) + " · you are the professor</p>" +
+        '<div class="card" id="chat">' + turns.map(function (t) {
+          return '<div class="bubble ' + (t.role === "model" ? "student" : "prof") + '"><div class="who">' + (t.role === "model" ? "Student" : "You (professor)") + "</div>" + md(t.text) + "</div>";
+        }).join("") + "</div>" +
+        '<div class="card"><textarea id="expl" placeholder="Explain it simply, in your own words. No notes!"></textarea><div class="row" style="margin-top:0.6rem">' +
+        (hasAI() ? '<button class="btn-primary" id="send">Send</button><button id="finish">Finish &amp; grade me</button>' : '<button class="btn-primary" id="self">Check my explanation</button>') +
+        '<span class="spacer"></span><button id="copy">Copy role-play prompt</button></div></div><div id="grade"></div>');
+      on("#send", "click", function () {
+        var txt = $view.querySelector("#expl").value.trim();
+        if (!txt) return toast("Write your explanation first");
+        turns.push({ role: "user", text: txt }); draw();
+        $view.querySelector("#chat").insertAdjacentHTML("beforeend", busyHint("Student is thinking…", "breathing"));
+        ai(feynmanSystem(q), [{ role: "user", text: "(Class begins.)" }].concat(turns))
+          .then(function (r) { turns.push({ role: "model", text: r }); draw(); })
+          .catch(function (err) { turns.pop(); draw(); var box = $view.querySelector("#expl"); if (box) { box.value = txt; box.focus(); } toast("AI error: " + err.message); });
+      });
+      on("#finish", "click", function () {
+        if (turns.length < 2) return toast("Explain at least once first");
+        var fb = $view.querySelector("#finish"); if (fb) fb.disabled = true;
+        var g = $view.querySelector("#grade"); g.innerHTML = busyHint("Grading…", "working");
+        var transcript = turns.map(function (t) { return (t.role === "model" ? "STUDENT: " : "PROFESSOR: ") + t.text; }).join("\n\n");
+        ai("Grade this Feynman explanation. Reply ONLY with JSON: {\"score\":0-100,\"covered\":[..],\"missed\":[..],\"errors\":[..],\"misconception_caught\":true|false,\"tip\":\"one sentence\"}. Values in " + langName(D) + ".",
+          [{ role: "user", text: "Concept: " + q.concept + "\nKey points: " + q.must_cover.join("; ") + "\nMisconceptions: " + (q.misconceptions || []).map(function (m) { return m.claim + " -> " + m.correction; }).join("; ") + "\n\n" + transcript }], true)
+          .then(function (txt) {
+            var r = parseAiJson(txt) || { score: 0, tip: txt };
+            record(r.score || 0);
+            function list(t, arr, cls) { return arr && arr.length ? "<p><strong>" + t + ":</strong></p><ul>" + arr.map(function (x) { return '<li><span class="tag-badge ' + cls + '">' + esc(x) + "</span></li>"; }).join("") + "</ul>" : ""; }
+            g.innerHTML = '<div class="card"><h3>Score: ' + (r.score || 0) + "%</h3>" + list("Covered", r.covered, "badge-success") + list("Missed", r.missed, "badge-danger") + list("Errors", r.errors, "badge-danger") +
+              (r.misconception_caught === false ? '<p class="tag-badge badge-warning">You did not catch the misconception</p>' : "") + (r.tip ? "<p><strong>Tip:</strong> " + esc(r.tip) + "</p>" : "") + "</div>";
+            if (fb) fb.disabled = false;
+          })
+          .catch(function (err) { g.innerHTML = '<span class="tag-badge badge-danger">' + esc(err.message) + "</span>"; if (fb) fb.disabled = false; });
+      });
+      on("#self", "click", function () {
+        $view.querySelector("#grade").innerHTML = '<div class="card"><h3>Did your explanation include…</h3>' +
+          q.must_cover.map(function (p, i) { return '<label class="check"><input type="checkbox" class="mc" data-i="' + i + '"><span>' + mdi(p) + "</span></label>"; }).join("") +
+          ((q.misconceptions || []).length ? '<h3 style="margin-top:0.85rem">The student now says:</h3>' + q.misconceptions.map(function (m) { return '<details class="aid"><summary>“' + mdi(m.claim) + '” — how would you correct this?</summary><div>' + md(m.correction) + "</div></details>"; }).join("") : "") +
+          ((q.follow_ups || []).length ? '<h3 style="margin-top:0.85rem">Answer these out loud:</h3><ul>' + q.follow_ups.map(function (f) { return "<li>" + mdi(f) + "</li>"; }).join("") + "</ul>" : "") +
+          '<button class="btn-primary" id="save-self" style="margin-top:0.65rem">Save my score</button></div>';
+        on("#save-self", "click", function () { var sc = pct($view.querySelectorAll(".mc:checked").length, q.must_cover.length); record(sc); toast("Saved: " + sc + "%"); });
+      });
+      on("#copy", "click", function () {
+        var expl = ($view.querySelector("#expl") || {}).value || "";
+        var p = feynmanSystem(q) + "\n\nWhen I write GRADE, score me 0-100. Start now: " + q.student_prompt + (expl ? "\n\nMy explanation:\n" + expl : "");
+        (navigator.clipboard ? navigator.clipboard.writeText(p) : Promise.reject()).then(function () { toast("Copied prompt"); }, function () { window.prompt("Copy prompt:", p); });
+      });
+    }
+    function record(sc) {
+      var st = S.feynman[q.id] || { attempts: 0, best: 0 };
+      st.attempts++; st.best = Math.max(st.best, sc); st.last = Date.now();
+      S.feynman[q.id] = st; logEvent("feynman", q.id, sc >= 70); save();
+    }
+    draw();
+  }
+
+  // 6. Formulas (#formulas & #formula/<id>)
+  views.formulas = function () {
+    if (!D.formulas.length) return h('<div class="card empty">No formulas yet.</div>');
+    var groups = {};
+    D.formulas.forEach(function (f) { var k = f.topic || unitTitle(f.unit); (groups[k] = groups[k] || []).push(f); });
+    var sc = techniqueScores(), order = aidOrder();
+    var unitsWith = D.units.filter(function (u) { return D.formulas.some(function (f) { return f.unit === u.id; }); });
+    h('<div class="page-header"><div><h1 class="page-title">Formulas</h1><p class="page-subtitle">Adaptive memory aids ranked by your own recall performance.</p></div></div>' +
+      '<div class="card"><h3 style="margin-top:0">What works for you so far</h3><table><tr><th>Technique</th><th>Recall after using it</th><th></th></tr>' +
+      order.map(function (k) { var s = sc[k], n = s.s + s.f; return "<tr><td>" + TECHNIQUES[k] + "</td><td>" + (n ? pct(s.s, n) + "% (" + n + " reviews)" : '<span class="muted">no data yet</span>') + '</td><td><div class="bar" style="width:140px"><span style="width:' + (n ? pct(s.s, n) : 0) + '%"></span></div></td></tr>'; }).join("") +
+      '</table><div class="row" style="margin-top:0.75rem"><button class="btn-primary" id="weakf">Practise my weakest formulas</button></div></div>' +
+      '<div class="filter-bar"><div class="field" style="flex:1;min-width:180px"><label>Search</label><input type="text" id="f-search" placeholder="Search formulas…"></div>' +
+      '<div class="field"><label>Chapter</label><select id="f-unit"><option value="">All chapters</option>' + unitsWith.map(function (u) { return '<option value="' + esc(u.id) + '">' + esc(u.id + " · " + u.title) + "</option>"; }).join("") + "</select></div></div>" +
+      Object.keys(groups).map(function (g) {
+        return '<section class="f-group"><h2>' + esc(g) + '</h2><div class="card"><table>' + groups[g].map(function (f) {
+          var m = mastery(f.id), hay = ((f.id || "") + " " + (f.name || "") + " " + (f.topic || "") + " " + (f.unit || "")).toLowerCase();
+          return '<tr class="f-row" data-unit="' + esc(f.unit || "") + '" data-q="' + esc(hay) + '"><td style="width:110px"><a href="#formula/' + encodeURIComponent(f.id) + '"><strong>' + esc(f.id) + "</strong></a></td><td>" + esc(f.name) + '<div class="formula-big" style="font-size:15px">' + tex(f.latex, false) + '</div></td><td style="width:90px"><span class="pill ' + m[1] + '">' + m[0] + "</span></td></tr>";
+        }).join("") + "</table></div></section>";
+      }).join(""));
+    function applyFilter() {
+      var q = ($view.querySelector("#f-search").value || "").trim().toLowerCase(), u = $view.querySelector("#f-unit").value;
+      $view.querySelectorAll("section.f-group").forEach(function (sec) {
+        var shown = 0;
+        sec.querySelectorAll("tr.f-row").forEach(function (tr) {
+          var ok = (!u || tr.getAttribute("data-unit") === u) && (!q || tr.getAttribute("data-q").indexOf(q) >= 0);
+          tr.style.display = ok ? "" : "none"; if (ok) shown++;
+        });
+        sec.style.display = shown ? "" : "none";
+      });
+    }
+    on("#f-search", "input", applyFilter);
+    on("#f-unit", "change", applyFilter);
+    on("#weakf", "click", function () {
+      var weak = D.formulas.slice().sort(function (a, b) { var x = fstate(a.id).recall, y = fstate(b.id).recall; return (x.s + 1) / (x.s + x.f + 2) - (y.s + 1) / (y.s + y.f + 2); });
+      location.hash = "#formula/" + encodeURIComponent(weak[0].id);
+    });
+  };
+  views.formula = function (fid) {
+    var f = formula(fid);
+    if (!f) return h('<div class="card empty">Formula not found.</div>');
+    var st = fstate(fid), mem = f.memory || {}, order = aidOrder();
+    var aidHtml = {
+      intuition: mem.intuition ? md(mem.intuition) : "",
+      mnemonic: mem.mnemonic ? md(mem.mnemonic) : "",
+      derivation: (mem.derivation || []).length ? "<ol>" + mem.derivation.map(function (s) { return "<li>" + md(s) + "</li>"; }).join("") + "</ol>" : "",
+      chunks: (mem.chunks || []).length ? "<table>" + mem.chunks.map(function (c) { return "<tr><td>" + tex(c.part, false) + "</td><td>" + mdi(c.meaning) + "</td></tr>"; }).join("") + "</table>" : "",
+      example: mem.example ? md(mem.example) : ""
+    };
+    var aids = order.filter(function (k) { return aidHtml[k]; });
+    var extra = mem.extra || [], aiList = S.aiAids[fid] || [];
+    var drills = items("formula_drill").filter(function (q) { return q.formula_id === fid; });
+
+    h('<div class="row" style="margin-bottom:0.5rem"><a href="#formulas">← All formulas</a><span class="spacer"></span><span class="pill ' + mastery(fid)[1] + '">' + mastery(fid)[0] + "</span></div>" +
+      "<h1>" + esc(f.name) + '</h1><p class="sub">' + esc(f.id) + " · " + esc(f.source || "") + "</p>" +
+      '<div class="card"><div id="fbox" class="formula-big">' + tex(f.latex, true) + '</div><div class="row" style="margin-bottom:0.65rem"><button class="btn-sm" id="hide">Hide formula (test myself)</button></div>' +
+      "<table>" + (f.variables || []).map(function (v) { return '<tr><td style="width:120px">' + tex(v.symbol, false) + "</td><td>" + mdi(v.meaning) + (v.unit ? ' <span class="muted">(' + esc(v.unit) + ")</span>" : "") + "</td></tr>"; }).join("") + "</table>" +
+      (f.when_to_use ? "<p><strong>Use when:</strong> " + mdi(f.when_to_use) + "</p>" : "") +
+      ((f.common_mistakes || []).length ? '<div class="callout callout-warning"><div class="callout-title">Common mistakes</div><ul>' + [].concat(f.common_mistakes).map(function (m) { return "<li>" + mdi(m) + "</li>"; }).join("") + "</ul></div>" : "") + "</div>" +
+      "<h2>Ways to Remember It</h2>" +
+      (aids.length ? aids.map(function (k) { return '<details class="aid" data-aid="' + k + '"><summary>' + TECHNIQUES[k] + "</summary><div>" + aidHtml[k] + "</div></details>"; }).join("") : '<p class="field-hint">No memory aids yet.</p>') +
+      extra.map(function (txt, i) { return '<details class="aid" data-aid="extra"><summary>Review aid ' + (i + 1) + ' <span class="tag-badge badge-accent">new</span></summary><div>' + md(txt) + "</div></details>"; }).join("") +
+      aiList.map(function (txt, i) { return '<details class="aid" data-aid="ai"><summary>Your AI memory aid ' + (i + 1) + "</summary><div>" + md(txt) + "</div></details>"; }).join("") +
+      (hasAI() ? '<div class="row"><button class="btn-sm" id="gen">Make me a new memory aid (AI)</button></div><div id="genout"></div>' : "") +
+      "<h2>Test Yourself</h2>" +
+      '<div class="card"><h3>1 · Write it from memory</h3><p class="field-hint">Hide the formula, write it on paper, then reveal and grade.</p><div class="row"><button class="bad sr" data-ok="0">Missed it</button><button class="sr" data-ok="1">Partly</button><button class="good sr" data-ok="2">Got it</button></div></div>' +
+      ((f.variables || []).length >= 2 ? '<div class="card"><h3>2 · What does each symbol mean?</h3><div id="symq"></div></div>' : "") +
+      drills.map(function (q, i) {
+        if (q.drill_type === "apply" && q.numeric) {
+          q._fresh = varyNumeric(q.numeric);
+          q._answer = q._fresh ? q._fresh.answer : q.numeric.answer;
+          return '<div class="card drill-panel" data-di="' + i + '">' + drillInner(q, i) + "</div>";
+        }
+        return '<div class="card"><h3>' + (i + 3) + " · " + esc(q.drill_type.replace("_", " ")) + "</h3>" + md(q.student_prompt) + '<details class="aid"><summary>Show expected answer</summary><div>' + md(q.expected_answer || (q.must_cover || []).join("\n- ")) + "</div></details></div>";
+      }).join(""));
+
+    function drillInner(q, i) {
+      var fresh = q._fresh, canVary = !!(q.numeric && q.numeric.expr && q.numeric.vary);
+      var inputsHtml = fresh ? '<p class="muted drill-inputs">Numbers this time: ' + Object.keys(fresh.values).map(function (k) {
+        var isV = fresh.varied && fresh.varied.indexOf(k) >= 0;
+        return isV ? "<strong>" + esc(k) + " = " + esc(String(fresh.values[k])) + "</strong>" : esc(k) + " = " + esc(String(fresh.values[k]));
+      }).join(" · ") + "</p>" : "";
+      return "<h3>" + (i + 3) + " · " + esc(q.drill_type.replace("_", " ")) + "</h3>" + md(q.student_prompt) + inputsHtml +
+        '<div class="row"><input type="text" inputmode="decimal" class="num" placeholder="your answer"><button class="btn-primary chk">Check</button>' +
+        (canVary ? '<button class="new-num">New numbers</button>' : "") +
+        (hasAI() ? '<button class="soc-hint">Socratic hint (AI)</button>' : "") +
+        '<span class="res"></span></div><div class="soc-box"></div><div class="drill-sol"></div>';
+    }
+    function bindDrill(i) {
+      var panel = $view.querySelector('.drill-panel[data-di="' + i + '"]');
+      if (!panel) return;
+      var q = drills[i], inp = panel.querySelector(".num"), chk = panel.querySelector(".chk"), nw = panel.querySelector(".new-num");
+      var soc = attachSocratic(panel.querySelector(".soc-box"), panel.querySelector(".soc-hint"), function () {
+        return { course: D, formula: f, q: q, inputs: q._fresh ? q._fresh.values : (q.numeric && q.numeric.inputs) || {}, attempt: inp ? inp.value.trim() : "" };
+      });
+      function check() {
+        var val = parseNumInput(inp ? inp.value : "");
+        if (val === null) return toast("Enter a number first");
+        if (isNaN(val)) return toast("Enter a valid number");
+        var want = q._answer != null ? q._answer : q.numeric.answer;
+        var tol = q.numeric.tolerance != null ? q.numeric.tolerance : 0.01;
+        var okk = Math.abs(val - want) <= Math.max(tol, Math.abs(want) * 1e-6);
+        panel.querySelector(".res").innerHTML = okk ? '<span class="tag-badge badge-success">✓ correct</span>' : '<span class="tag-badge badge-danger">expected ' + (Math.round(want * 10000) / 10000) + "</span>";
+        panel.querySelector(".drill-sol").innerHTML = renderDrillFeedback(q, okk, want, !!q._fresh);
+        creditAid(fid, okk); logEvent("drill", q.id, okk); save();
+      }
+      if (chk) chk.addEventListener("click", check);
+      if (inp) inp.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); check(); } });
+      if (nw) nw.addEventListener("click", function () {
+        q._fresh = varyNumeric(q.numeric); q._answer = q._fresh ? q._fresh.answer : q.numeric.answer;
+        soc.reset(); panel.innerHTML = drillInner(q, i); bindDrill(i);
+      });
+    }
+    on("details.aid", "toggle", function (e) { if (e.target.open) { var k = e.target.getAttribute("data-aid"); if (k !== "ai") { st.lastAid = k; save(); } } });
+    on("#hide", "click", function () { var b = $view.querySelector("#fbox"); b.style.filter = b.style.filter ? "" : "blur(9px)"; });
+    on(".sr", "click", function (e) { var v = +e.currentTarget.getAttribute("data-ok"); creditAid(fid, v === 2); logEvent("formula", fid, v === 2); save(); toast(v === 2 ? "Nice. Logged." : "Logged."); });
+    var sym = $view.querySelector("#symq");
+    if (sym) symbolQuiz(f, sym);
+    drills.forEach(function (q, i) { if (q.drill_type === "apply" && q.numeric) bindDrill(i); });
+    on("#gen", "click", function (e) {
+      var out = $view.querySelector("#genout"); e.currentTarget.disabled = true; out.innerHTML = busyHint("Creating…", "composing");
+      ai("Create ONE vivid, mathematically accurate memory aid in " + langName(D) + " (<150 words, $...$ math).",
+        [{ role: "user", text: "Formula " + f.id + " (" + f.name + "): $" + f.latex + "$\nBest techniques: " + aidOrder().slice(0, 2).join(", ") + "\nMistakes: " + [].concat(f.common_mistakes || []).join("; ") }])
+        .then(function (txt) { (S.aiAids[fid] = S.aiAids[fid] || []).push(txt); save(); views.formula(fid); })
+        .catch(function (err) { out.innerHTML = '<span class="tag-badge badge-danger">' + esc(err.message) + "</span>"; e.currentTarget.disabled = false; });
+    });
+  };
+  function symbolQuiz(f, box) {
+    var allMeanings = [];
+    D.formulas.forEach(function (g) { (g.variables || []).forEach(function (v) { if (allMeanings.indexOf(v.meaning) < 0) allMeanings.push(v.meaning); }); });
+    var qs = shuffle(f.variables).slice(0, 4);
+    box.innerHTML = qs.map(function (v, i) {
+      var opts = shuffle([v.meaning].concat(shuffle(allMeanings.filter(function (m) { return m !== v.meaning; })).slice(0, 3)));
+      return '<div style="margin:0.5rem 0"><strong>' + tex(v.symbol, false) + '</strong><div class="row" style="margin-top:0.25rem">' + opts.map(function (o) {
+        return '<button class="btn-sm symopt" data-ok="' + (o === v.meaning ? 1 : 0) + '" data-g="' + i + '">' + mdi(o) + "</button>";
+      }).join("") + "</div></div>";
+    }).join("");
+    box.querySelectorAll(".symopt").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var g = b.getAttribute("data-g");
+        box.querySelectorAll('.symopt[data-g="' + g + '"]').forEach(function (x) { x.disabled = true; if (x.getAttribute("data-ok") === "1") x.classList.add("good"); });
+        if (b.getAttribute("data-ok") !== "1") b.classList.add("bad");
+        logEvent("symbol", f.id, b.getAttribute("data-ok") === "1"); save();
+      });
+    });
+  }
+
+  // 7. Settings (#settings)
+  views.settings = function () {
+    var pv = provider();
+    h('<div class="page-header"><div><h1 class="page-title">Settings</h1><p class="page-subtitle">Optional Live AI key, FSRS-6 scheduling, memory techniques, and progress backup.</p></div></div>' +
+      '<div class="card"><h3>Live AI (optional)</h3><p class="field-hint">Enables live Feynman student, Socratic drill hints, alternative test explanations, and generated memory aids. Your key stays strictly in this browser.</p>' +
+      '<div class="row" style="margin-top:0.5rem"><select id="prov">' + Object.keys(PROVIDERS).map(function (k) { return '<option value="' + k + '"' + (k === pv ? " selected" : "") + ">" + PROVIDERS[k].label + "</option>"; }).join("") + "</select>" +
+      '<input type="password" id="key" style="flex:1;min-width:180px" placeholder="API key" value="' + esc(SET.apiKey) + '"><input type="text" id="model" value="' + esc(SET.model || PROVIDERS[pv].model) + '" title="Model ID"><button class="btn-primary" id="savekey">Save</button><button id="testkey">Test</button></div>' +
+      '<p class="field-hint" id="where" style="margin-top:0.4rem">Get a key at ' + PROVIDERS[pv].where + ".</p></div>" +
+      '<div class="card"><h3>Active Recall (FSRS-6 scheduler)</h3><div class="row"><label>New cards per day <input type="number" id="npd" min="0" max="200" value="' + newPerDay() + '" style="width:90px"></label>' +
+      '<label>Target retention <input type="number" id="ret" min="0.75" max="0.97" step="0.01" value="' + (SET.retention || 0.9) + '" style="width:90px"></label></div></div>' +
+      '<div class="card"><h3>Memory Techniques I Like</h3><p class="field-hint">Shown first initially; later ranked automatically by your real recall performance.</p>' +
+      Object.keys(TECHNIQUES).map(function (k) { return '<label class="check"><input type="checkbox" class="tech" value="' + k + '"' + ((SET.liked || []).indexOf(k) >= 0 ? " checked" : "") + "> " + TECHNIQUES[k] + "</label>"; }).join("") + "</div>" +
+      '<div class="card"><h3>Interface Sounds</h3><label class="check"><input type="checkbox" id="set-sounds"' + (SET.sounds ? " checked" : "") + "> Play a short sound for answers and finished tests</label></div>" +
+      '<div class="card"><h3>Progress Backup</h3><p class="field-hint">' + (HUB && ALL ? "Exports every course in one file." : "Exports " + esc(D.course) + ".") + ' Drop in <code>_guide/progress/</code> and run <code>/study-review</code> for a targeted review.</p><div class="row">' +
+      '<button id="export">Export progress</button><label class="btn">Import <input type="file" id="import" accept=".json" hidden></label><span class="spacer"></span><button class="bad" id="reset">Reset progress (' + esc(HUB && ALL ? "all courses" : D.course) + ")</button></div></div>" +
+      (DESKTOP ? '<div class="card"><h3>SQLite Database <span class="desktop-badge">Active</span></h3><p class="field-hint">All answers, FSRS-6 intervals, Feynman scores, and settings save automatically to your local SQLite database. <code>/study-review</code> reads it directly — no manual JSON export needed.</p><p class="field-hint"><code>' + esc(DESKTOP.dbPath) + "</code></p></div>" : ""));
+
+    function readAI() { SET.provider = $view.querySelector("#prov").value; SET.apiKey = $view.querySelector("#key").value.trim(); SET.model = $view.querySelector("#model").value.trim() || PROVIDERS[SET.provider].model; save(); }
+    on("#prov", "change", function (e) {
+      var k = e.target.value, m = $view.querySelector("#model");
+      var isDef = Object.keys(PROVIDERS).some(function (x) { return PROVIDERS[x].model === m.value; });
+      if (!m.value || isDef) m.value = PROVIDERS[k].model;
+      $view.querySelector("#where").textContent = "Get a key at " + PROVIDERS[k].where + ".";
+    });
+    on("#savekey", "click", function () { readAI(); toast("Saved"); });
+    on("#testkey", "click", function () { readAI(); ai("Reply OK.", [{ role: "user", text: "ping" }]).then(function () { toast("AI connection works"); }, function (e) { toast("AI error: " + e.message); }); });
+    on("#npd", "change", function (e) { var v = parseInt(e.target.value, 10); SET.newPerDay = isNaN(v) ? 20 : Math.max(0, v); saveSettings(); });
+    on("#set-sounds", "change", function (e) { SET.sounds = !!e.target.checked; saveSettings(); if (window.StudyUI) window.StudyUI.setSounds(SET.sounds); });
+    on("#ret", "change", function (e) { SET.retention = clamp(+e.target.value || 0.9, 0.75, 0.97); saveSettings(); });
+    on(".tech", "change", function () { SET.liked = Array.prototype.slice.call($view.querySelectorAll(".tech:checked")).map(function (c) { return c.value; }); save(); });
+    on("#export", "click", function () {
+      var data, name;
+      if (HUB && ALL) {
+        var keep = CI; data = { hub: true, exported: new Date().toISOString(), courses: {} };
+        COURSES.forEach(function (c, i) { use(i); data.courses[c.course] = S; });
+        use(keep); name = "progress - all courses.json";
+      } else { data = Object.assign({ course: D.course, exported: new Date().toISOString() }, S); name = "progress - " + D.course + ".json"; }
+      var a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" })); a.download = name; a.click();
+      toast("Exported " + name);
+    });
+    on("#import", "change", function (e) {
+      var file = e.target.files[0]; if (!file) return;
+      file.text().then(function (t) {
+        var s; try { s = JSON.parse(t); } catch (err) { return toast("Invalid JSON file"); }
+        if (!s || typeof s !== "object") return toast("Invalid progress file");
+        if (s.hub && s.courses) Object.keys(s.courses).forEach(function (name) {
+          localStorage.setItem("studyapp:v1:" + name, JSON.stringify(s.courses[name]));
+          if (DESKTOP) queueDesktopSave(name, s.courses[name], null);
+        });
+        else {
+          var clean = Object.assign({}, s), srcCourse = clean.course;
+          delete clean.course; delete clean.exported; delete clean.settings;
+          if (HUB && srcCourse) {
+            if (!COURSES.some(function (c) { return c.course === srcCourse; })) return toast("No course in Hub named: " + srcCourse);
+            localStorage.setItem("studyapp:v1:" + srcCourse, JSON.stringify(clean));
+            if (DESKTOP) queueDesktopSave(srcCourse, clean, null);
+          } else if (HUB && ALL) return toast("Open that specific course first to import a legacy export.");
+          else {
+            if (srcCourse && srcCourse !== D.course && !confirm('File is for "' + srcCourse + '", not "' + D.course + '". Import anyway?')) return;
+            localStorage.setItem(KEY, JSON.stringify(clean));
+            if (DESKTOP) queueDesktopSave(D.course, clean, null);
+          }
+        }
+        use(CI); updateHeaderPills(); toast("Progress imported");
+      });
+    });
+    on("#reset", "click", function () {
+      if (HUB && ALL) {
+        if (!confirm("Delete all progress for ALL " + COURSES.length + " courses?")) return;
+        var keep = CI; COURSES.forEach(function (_, i) { use(i); S = blank(); save(); }); use(keep); toast("All courses reset");
+      } else if (confirm("Delete all progress for " + D.course + "?")) { S = blank(); save(); toast("Reset"); }
+      updateHeaderPills();
+    });
+  };
+
+  // ---------- Study Hub: All Courses ----------
+  function hubHome() {
+    updateHeaderPills();
+    var keep = CI, rows = COURSES.map(function (_, i) {
+      use(i);
+      var m = computeMetrics(), d = dueCards().length, r = readiness();
+      return { i: i, course: D.course, due: d, readiness: m.readiness, acc: m.recentAcc, days: m.plan.days, examDate: m.plan.examDate, ready: r.pct, worst: m.weakest ? m.weakest.id : "–" };
+    });
+    use(keep);
+    var dueAll = rows.reduce(function (a, r) { return a + r.due; }, 0);
+    var avgReady = rows.length ? Math.round(10 * rows.reduce(function (a, r) { return a + r.readiness; }, 0) / rows.length) / 10 : 0;
+    var nearest = rows.filter(function (r) { return r.days != null && r.days >= 0; }).sort(function (a, b) { return a.days - b.days; })[0];
+    var plan = (RAW.schedule || {})[today()] || [];
+
+    var builtNames = {};
+    COURSES.forEach(function (c) { builtNames[c.course] = true; });
+    var unbuilt = (DESKTOP && DESKTOP.workspaceCourses ? DESKTOP.workspaceCourses : []).filter(function (wc) {
+      return !builtNames[wc.name] && !builtNames[wc.folder];
+    });
+    var unbuiltHtml = unbuilt.length ? (
+      '<div class="card"><h2 class="card-title" style="margin-top:0">Workspace Folders (Not Yet Built)</h2>' +
+      '<p class="field-hint">Upload lecture/seminar files here, then run <code>/study-plan &lt;Course&gt;</code> or <code>/study-all &lt;Course&gt;</code> to build the study guide and practice database.</p>' +
+      '<div class="table-wrap"><table class="data-table"><thead><tr><th>Folder</th><th>Files</th><th>Plan</th><th></th></tr></thead><tbody>' +
+      unbuilt.map(function (wc) {
+        return "<tr><td><strong>" + esc(wc.folder) + "</strong></td><td>" + wc.file_count + " file(s)</td><td>" + (wc.has_plan ? "Planned" : "New") +
+          '</td><td class="row"><button class="btn-sm hub-upload" data-course="' + esc(wc.folder) + '">Upload Files</button><button class="btn-sm hub-folder" data-course="' + esc(wc.folder) + '">Folder</button></td></tr>';
+      }).join("") + "</tbody></table></div></div>"
+    ) : "";
+
+    h('<div class="dashboard-grid">' +
+      '<div class="page-header"><div><h1 class="page-title">Study Hub</h1><p class="page-subtitle">' + COURSES.length + " built course(s) · one practice app &amp; interleaved daily review" + (DESKTOP ? ' · <span class="desktop-badge">SQLite Desktop</span>' : "") + "</p></div>" +
+      (DESKTOP ? '<div class="header-actions-wrap"><button class="btn btn-primary" id="hub-new-course">+ New Course &amp; Upload Materials</button></div>' : "") + "</div>" +
+      '<div id="hub-upload-banner"></div>' +
+      '<section class="kpi-strip">' +
+        kpiCard("Avg Readiness", avgReady.toFixed(1) + " / 100", "Across " + COURSES.length + " courses") +
+        kpiCard("Cards Due Today", String(dueAll), "Interleaved FSRS-6 queue") +
+        kpiCard("Nearest Exam", nearest ? nearest.days + " days" : "–", nearest ? nearest.course : "Set dates per course or /study-schedule") + "</section>" +
+      (plan.length ? '<div class="card"><h3>Today\'s Study Plan</h3><ul>' + plan.map(function (b) { return "<li><strong>" + esc(b.start + "-" + b.end) + "</strong> " + (b.course === "ALL" ? "" : esc(b.course) + " · ") + esc(b.label) + "</li>"; }).join("") + "</ul></div>" : "") +
+      '<div class="card"><h3>Mixed Daily Session</h3><p class="field-hint">Interleaved cards from every course, then a 10-question test weighted toward your nearest exam and weakest chapters.</p>' +
+        '<div class="row"><button class="btn-primary" id="mix-recall">1 · Review ' + dueAll + ' cards</button><button id="mix-test">2 · Mixed test (10)</button></div></div>' +
+      '<div class="card"><h2 class="card-title" style="margin-top:0">Built Courses</h2><div class="table-wrap"><table class="data-table"><thead><tr><th>Course</th><th>Readiness</th><th>Exam</th><th>Due</th><th>Accuracy</th><th>Recall @ Exam</th><th>Weakest</th><th></th></tr></thead><tbody>' +
+      rows.map(function (r) {
+        var meta = desktopCourseMeta(r.course);
+        return "<tr><td><strong>" + esc(r.course) + "</strong></td><td>" + r.readiness.toFixed(1) + " / 100</td><td>" +
+          (r.examDate ? esc(r.examDate) + ' <span class="tag-badge ' + (r.days <= 7 ? "badge-danger" : r.days <= 21 ? "badge-warning" : "badge-neutral") + '">' + r.days + "d</span>" : "–") +
+          "</td><td>" + r.due + "</td><td>" + r.acc.toFixed(0) + "%</td><td>" + (r.ready == null ? "–" : r.ready + "%") + "</td><td>" + esc(r.worst) +
+          '</td><td class="row"><button class="btn-sm btn-primary open-course" data-i="' + r.i + '">Open</button>' +
+          (DESKTOP && meta && meta.has_pdf ? '<button class="btn-sm hub-pdf" data-course="' + esc(r.course) + '">PDF</button>' : "") + "</td></tr>";
+      }).join("") + "</tbody></table></div></div>" + unbuiltHtml + "</div>");
+    on("#mix-recall", "click", function () { location.hash = "#recall"; });
+    on("#mix-test", "click", mixedTest);
+    on(".open-course", "click", function (e) { selectCourse(+e.currentTarget.getAttribute("data-i")); location.hash = "#home"; route(); });
+    on(".hub-pdf", "click", function (e) {
+      desktopPost("/api/open-pdf", { course: e.currentTarget.getAttribute("data-course") }).then(function (res) { if (!res.ok) toast(res.error || "PDF not found"); });
+    });
+    on(".hub-folder", "click", function (e) {
+      desktopPost("/api/open-folder", { course: e.currentTarget.getAttribute("data-course") }).then(function (res) { if (!res.ok) toast(res.error || "Folder not found"); });
+    });
+    on(".hub-upload", "click", function (e) {
+      var c = e.currentTarget.getAttribute("data-course");
+      desktopPost("/api/upload-materials", { course: c }).then(function (res) {
+        if (!res.ok) return toast(res.error || "Upload failed");
+        if (res.workspaceCourses) DESKTOP.workspaceCourses = res.workspaceCourses;
+        if (res.copied && res.copied.length) toast("Added " + res.copied.length + " file(s) to " + res.course);
+        hubHome();
+      });
+    });
+    on("#hub-new-course", "click", function () {
+      var name = prompt("New course folder name (e.g. Corporate Finance):");
+      if (!name || !name.trim()) return;
+      desktopPost("/api/create-course", { name: name.trim() }).then(function (r1) {
+        if (!r1.ok) return toast(r1.error || "Could not create course");
+        if (r1.workspaceCourses) DESKTOP.workspaceCourses = r1.workspaceCourses;
+        desktopPost("/api/upload-materials", { course: r1.course }).then(function (r2) {
+          if (r2.workspaceCourses) DESKTOP.workspaceCourses = r2.workspaceCourses;
+          if (r2.copied && r2.copied.length) {
+            toast("Added " + r2.copied.length + " file(s) to " + r1.course);
+          } else {
+            toast("Created Courses/" + r1.course);
+          }
+          hubHome();
+          var ban = $view.querySelector("#hub-upload-banner");
+          if (ban && r2.copied && r2.copied.length) {
+            ban.innerHTML = '<div class="desktop-upload-banner"><span>Added <strong>' + r2.copied.length + " file(s)</strong> to <code>Courses/" + esc(r1.course) + '/</code>. Run <code>/study-plan ' + esc(r1.course) + "</code> next to build your study guide &amp; practice database.</span></div>";
+          }
+        });
+      });
+    });
+  }
+  function mixedTest() {
+    var keep = CI, list = [];
+    var w = COURSES.map(function (_, i) { use(i); var d = daysTo(getExamDate()); return d == null || d < 0 ? 1 : 1 + 20 / (d + 3); });
+    var tot = w.reduce(function (a, b) { return a + b; }, 0);
+    COURSES.forEach(function (_, i) {
+      use(i);
+      var n = Math.max(1, Math.round(10 * w[i] / tot));
+      list = list.concat(buildArenaQuestions(null, "mcq", "mix", n, true, i));
+    });
+    use(keep);
+    startArenaSession(shuffle(list).slice(0, 10), { title: "Mixed Hub Test", mode: "mixed_hub", mins: 15, isMixed: true });
+  }
+  function mixedTestView() {
+    h('<div class="page-header"><div><h1 class="page-title">Mixed Tests</h1><p class="page-subtitle">Interleaved across all ' + COURSES.length + " courses.</p></div></div>" +
+      '<div class="card"><h3>Mixed test (10 questions)</h3><p class="field-hint">Weighted toward your nearest exam and weakest chapters.</p>' +
+      '<div class="row"><label class="check"><input type="checkbox" id="cover-opts"' + (SET.coverOpts ? " checked" : "") + '> Cover choices first</label><button class="btn-primary" id="mt">Start Mixed Test</button></div></div>');
+    on("#cover-opts", "change", function (e) { SET.coverOpts = !!e.target.checked; saveSettings(); });
+    on("#mt", "click", function () { SET.coverOpts = !!$view.querySelector("#cover-opts").checked; saveSettings(); mixedTest(); });
+  }
+  function chooseCourse() {
+    h('<h1 class="page-title">Pick a Course</h1><div class="grid" style="margin-top:0.75rem">' + COURSES.map(function (c, i) {
+      return '<div class="stat"><h3>' + esc(c.course) + '</h3><button class="btn-primary pick" data-i="' + i + '">Open</button></div>';
+    }).join("") + "</div>");
+    on(".pick", "click", function (e) { selectCourse(+e.currentTarget.getAttribute("data-i")); route(); });
+  }
+
+  // ---------- router ----------
+  function selectCourse(i) {
+    ALL = i < 0;
+    if (!ALL) {
+      use(i);
+      TRACK_STATE.unitId = D.units[0] ? D.units[0].id : "";
+      ARENA.config.units = D.units.map(function (u) { return u.id; });
+    }
+    if (HUB) { try { localStorage.setItem("studyapp:v1:hubcourse", String(i)); } catch (e) {} }
+    var sel = document.getElementById("course-sel"); if (sel) sel.value = String(i);
+    document.getElementById("course-name").textContent = ALL ? "Study Hub" : D.course;
+    document.title = (ALL ? "Study Hub" : D.course) + " · Practice App";
+    updateHeaderPills();
+    if (window.StudyUI) window.StudyUI.setCommands(commandList());
+  }
+  // What the Ctrl+K menu lists. Every entry only does what a link or button in the page already does.
+  function commandList() {
+    function go(hash) { return function () { if (location.hash === hash) route(); else location.hash = hash; }; }
+    var list = [["home", "Dashboard"], ["track", "Study Track"], ["test", "Timed Tests"], ["recall", "Active Recall"],
+      ["feynman", "Feynman"], ["formulas", "Formulas"], ["settings", "Settings"]].map(function (p) {
+      return { id: "go-" + p[0], label: p[1], group: "Pages", action: go("#" + p[0]) };
+    });
+    if (HUB) list.push({ id: "courses", label: "Switch course", crumb: "Courses", group: "Jump to", children: [{ course: "All courses" }].concat(COURSES).map(function (c, i) {
+      return { id: "course-" + i, group: "Jump to", label: c.course, action: function () {
+        stopArenaTimer(); ARENA.phase = "lobby"; ARENA.session = null; selectCourse(i - 1); go("#home")();
+      } };
+    }) });
+    if (!ALL && D.units.length) list.push({ id: "chapters", label: "Open a chapter", crumb: "Chapters", group: "Jump to", children: D.units.map(function (u) {
+      return { id: "unit-" + u.id, group: "Jump to", label: u.id + " · " + u.title, action: go("#track/" + encodeURIComponent(u.id)) };
+    }) });
+    if (!ALL && D.formulas.length) list.push({ id: "formula-list", label: "Open a formula", crumb: "Formulas", group: "Jump to", children: D.formulas.map(function (f) {
+      return { id: "formula-" + f.id, group: "Jump to", label: f.name || f.id, keywords: [f.id], action: go("#formula/" + encodeURIComponent(f.id)) };
+    }) });
+    list.push({ id: "theme", label: "Switch light or dark theme", group: "Appearance", keywords: ["dark mode", "light mode"], action: function () { document.getElementById("theme-toggle-btn").click(); } });
+    return list;
+  }
+  var NEEDS_COURSE = { track: 1, feynman: 1, formulas: 1, formula: 1, exam: 1 };
+  function route() {
+    stopTimer();
+    KEY_HANDLER = null;
+    var hash = location.hash.replace(/^#/, "") || "home";
+    var parts = hash.split("/"), name = parts[0], arg = decodeURIComponent(parts.slice(1).join("/"));
+    document.querySelectorAll("#nav a").forEach(function (a) {
+      var active = a.getAttribute("data-view") === (name === "formula" ? "formulas" : name === "exam" ? "test" : name);
+      a.classList.toggle("active", active);
+      if (active) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    });
+    if (ALL && name === "home") return hubHome();
+    if (ALL && name === "test" && ARENA.phase === "lobby") return mixedTestView();
+    if (ALL && NEEDS_COURSE[name]) return chooseCourse();
+    (views[name] || views.home)(arg);
+  }
+
+  startTheme();
+  if (window.StudyUI) window.StudyUI.setSounds(!!SET.sounds);
+  if (DESKTOP) {
+    var fmeta = document.getElementById("footer-meta");
+    if (fmeta) fmeta.textContent = "Desktop App · SQLite Database · FSRS-6 · KaTeX";
+  }
+  var activePill = document.getElementById("nav-active-test-pill");
+  if (activePill) activePill.addEventListener("click", function () { location.hash = "#test"; if (location.hash === "#test") route(); });
+  if (HUB) {
+    var sel = document.createElement("select");
+    sel.id = "course-sel";
+    sel.setAttribute("aria-label", "Select course");
+    sel.innerHTML = '<option value="-1">All courses</option>' + COURSES.map(function (c, i) { return '<option value="' + i + '">' + esc(c.course) + "</option>"; }).join("");
+    sel.addEventListener("change", function () { stopArenaTimer(); ARENA.phase = "lobby"; ARENA.session = null; selectCourse(+sel.value); location.hash = "#home"; route(); });
+    document.getElementById("course-area").appendChild(sel);
+    var saved = -1;
+    if (DESKTOP && DESKTOP.initialCourse) {
+      var idx = COURSES.findIndex(function (c) { return c.course === DESKTOP.initialCourse; });
+      if (idx >= 0) saved = idx;
+    } else {
+      try { saved = parseInt(localStorage.getItem("studyapp:v1:hubcourse") || "-1", 10); } catch (e) {}
+    }
+    use(saved >= 0 && saved < COURSES.length ? saved : 0);
+    selectCourse(saved >= 0 && saved < COURSES.length ? saved : -1);
+  } else {
+    use(0);
+    selectCourse(0);
+  }
+  window.addEventListener("keydown", function (e) {
+    if (!KEY_HANDLER) return;
+    var tag = (document.activeElement && document.activeElement.tagName) || "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+      if (!(tag === "INPUT" && document.activeElement.type === "radio")) return;
+    }
+    if (e.ctrlKey || e.metaKey) return;
+    if (document.querySelector(".command-overlay")) return;
+    KEY_HANDLER(e);
+  });
+  window.addEventListener("storage", function (e) {
+    if (e.key === SETKEY) SET = loadSettings();
+    else if (e.key === KEY && !ALL) { S = loadState(D.course); updateHeaderPills(); }
+  });
+  window.addEventListener("hashchange", route);
+  route();
+})();

@@ -1,0 +1,348 @@
+# Study Guide Builder
+
+> **Keep course files out of this repository.** Slides, textbooks, exams, and the guides made from them belong to your
+> professors and publishers. Everything in `Courses/` stays on your computer: Git ignores it, and a
+> [leak check](CONTRIBUTING.md#the-leak-check) blocks it if it slips through.
+
+This workspace turns your lecture and seminar files into three things for each course
+(Finance, Statistics and so on):
+
+1. **A study guide PDF** of under 100 pages. It contains every lecture and seminar as a
+   chapter with fully solved exercises, checkpoint tests (each with a formula sheet
+   for its chapters printed just before it), a full formula sheet and a mock exam. Answers are printed at the end of each chapter, so you can test yourself first.
+2. **A practice app** that opens in your browser and works offline:
+   - **Feynman mode:** an AI student asks you questions, you explain as the professor,
+     and you get graded.
+   - **Multiple-choice tests:** each question comes with an AI-written worked solution.
+   - **Active recall:** flashcards scheduled with spaced repetition.
+   - **Formula memory:** each formula has several memory aids, and the app learns which
+     kind works for you.
+3. **The chapters as Markdown** for Obsidian, which you can edit.
+
+It works with any AI agent that can read a project folder, and with chat apps:
+
+| Agent | Rules file it reads | Skills it uses | How to run a step | Cheap-model helper |
+|---|---|---|---|---|
+| **Claude Code** | `CLAUDE.md` (imports `AGENTS.md`) | `.claude/skills/` (pointers to `.agents/skills/`) | `/study-next` | yes: `.claude/agents/`, Haiku |
+| **Codex** (CLI, IDE, ChatGPT desktop app) | `AGENTS.md` | `.agents/skills/` | pick it in the skill list (`$study-next`) or ask "run study-next" | does the work itself |
+| **Antigravity** (app, IDE, `agy` CLI) | `AGENTS.md` | `.agents/skills/` | `/study-next` | yes: `.agents/agents/`, Flash |
+| **Cursor** | `AGENTS.md` | `.agents/skills/` | type `/` and pick it, or ask by name | does the work itself |
+| **GitHub Copilot** (VS Code agent mode, CLI) | `AGENTS.md` | `.agents/skills/` | type `/` and pick it, or ask by name | does the work itself |
+| **ChatGPT, Claude.ai or Gemini in the browser** | see [CHAT-MODE.md](CHAT-MODE.md) | | | |
+
+There is one source of truth: `AGENTS.md` and `.agents/`. The Claude Code files are
+generated from them. If you edit a skill, run `python _system/tools/guide.py sync-agents`
+to refresh them.
+
+## One-time setup
+
+1. Get the kit: **Code → Download ZIP** on GitHub, or `git clone` if you want to help improve it. Put it where you
+   keep your study material.
+2. If you downloaded the ZIP, open a terminal in the folder and run `git init`. Antigravity only recognises a folder
+   as a workspace if it is a Git repository. Other agents don't need it.
+3. Check that Python works: `python --version` (or `py --version` on Windows). You need
+   Python 3.8 or newer. Then install the PDF text reader once: `pip install pypdf`.
+   Optionally, also run `pip install pymupdf`. It saves image-only slides as pictures the
+   agent can look at, and works better than the fallbacks.
+4. The PDF is printed with **Microsoft Edge** (built into Windows) or Google Chrome. You
+   don't need to install anything else.
+5. Open the folder in your agent: Claude Code (`claude` in that folder), Codex (`codex`),
+   Antigravity, Cursor or VS Code with Copilot. Type `/` (or `$` in Codex) and check that `/study-plan`, `/study-next`,
+   `/study-all`, `/study-export` and `/study-check` appear. If they don't, run
+   `/skills reload`.
+
+## Add a course
+
+```
+Courses/
+  Finance/                     <- one folder per course
+    Curs 1.pdf
+    Seminar 1.pdf
+    Curs 2.pdf
+    ...
+    Model examen 2025.pdf   <- optional, but it makes the mock exam match the real one
+```
+
+PDFs work best, though `guide.py extract` also reads `.pptx` and `.docx` directly (export older `.ppt`, `.doc` and `.xlsx` files to PDF first). The agent writes only
+into `Courses/<course>/_guide/` and never changes your files.
+
+## Two ways to build a guide
+
+First run `/study-plan Finance` (once per course). The agent lists the files, proposes the
+order (Curs 1 → Seminar 1 → Curs 2 …), splits the page budget, and asks you up to 4
+questions. Reply `approved`.
+
+| | Step by step | All at once |
+|---|---|---|
+| Command | `/study-next` | `/study-all Finance` (or `/study-all all courses`) |
+| What it does | Writes ONE chapter (one lecture or one seminar), then stops so you can read it | Writes every chapter without stopping |
+| When to use | Your first course, or when you want to follow each chapter | Once you trust the output |
+| At the end | The PDF and the app are built automatically after the last chapter | The same |
+
+For a very long run, wrap it in goal mode so the agent doesn't stop early:
+
+```
+/goal Run /study-all Finance. Done when guide.py status shows every item done and
+guide.py export finishes with 0 errors and a PDF under 100 pages.
+```
+
+To rebuild the PDF and the app after you edit something, run `/study-export Finance`.
+
+## What you get (in `Courses/<course>/_guide/`)
+
+| File | What it is |
+|---|---|
+| `Finance - Study Guide.pdf` | The full guide: cover, every chapter, before each test a formula sheet for the chapters it covers, the test itself, the full formula sheet, the exam model |
+| `Finance - Practice App.html` | Double-click it to open the app |
+| `units/`, `tests/`, `exam_model.md`, `cheatsheet.md` | The chapters as Markdown, for Obsidian |
+| `formulas/C01.json`, `bank/C01.json` … | Per-chapter data behind the app and the formula sheets (merged into `formulas.json` and `question_bank.json`, which you shouldn't edit) |
+| `_text/` | The text cache of your PDFs (`_text/img/` holds images of image-only or garbled pages) |
+| `review/R1.md`, `<Course> - Review R1.pdf` | Targeted reviews from `/study-review` |
+| `usage.md` | Estimated tokens per chapter |
+
+## The practice app
+
+- **Dashboard:** Dashboard with a **Readiness Score**
+  (30% chapters read · 45% practice mastered · 25% test accuracy), 5-card KPI strip,
+  **Target Exam Date & Daily Study Planner** (deterministic workload & min/day target),
+  **Unit Mastery** bars with weakest-focus actions, and a **Recent Timed Test Trend** chart.
+- **Study Track:** sidebar chapter list + built-in **Chapter Notes & Worked Examples**
+  reader (with collapsible callouts for hidden answers) side-by-side with the unit's full
+  filterable practice bank (MCQs + randomized numeric drills + Socratic AI hints).
+- **Timed Test Arena:** 4 session modes (**Quick Sprint**, **Calculation Sprint**,
+  **Mixed Mock**, **Custom Drill**), difficulty/type/chapter filters, one-question-at-a-time
+  runner with sticky countdown timer, question navigator pills, keyboard shortcuts (`1–4` /
+  `A–D`, `Enter`, `Alt+←/→`), optional **Cover choices first** mode, test history table,
+  and full question-by-question walkthroughs + **Retry missed (Relearn)**.
+  Tick "I'm sure" on answers you're confident about: confident errors are flagged first.
+- **Feynman:** an AI student asks a question, and you explain without notes. Without a
+  key, you check your explanation against the key points and the student's typical
+  misconceptions. With a key (below), the student argues back, slips in a misconception
+  to see if you catch it, and grades you at the end.
+- **Active recall:** flashcards, including one "write the formula" card per formula.
+  Rate each card Again, Hard, Good or Easy. The **FSRS-6** scheduler (the algorithm Anki
+  25.07+ uses, with same-day review tuning) picks the next review, and each button shows the gap it will set (for example
+  "Good · 4d"). You can set your target retention in Settings. Reviews are never scheduled
+  after your exam date, intervals get a small random spread so cards don't pile up on one
+  day, and a card you keep forgetting (4+ lapses) tells you to change how you learn it.
+- **Exam-day readiness:** Today and the Study Hub show your predicted recall on exam day
+  (the FSRS forgetting curve of every card, with unstarted cards counted as 0%), and how
+  often you were right when you ticked "I'm sure".
+- **Mock exam:** a **timed written mock exam** in your real exam's format and duration.
+  When you finish or time runs out, the solutions and marking scheme appear and you enter
+  your points per question. There's also a timed multiple-choice exam. Your attempts are
+  kept so you can watch the score rise.
+- **Formulas:** each formula has up to five kinds of memory aid: intuition, mnemonic,
+  derivation, chunks and a tiny example. There are self-tests too: write it from memory,
+  name each symbol, and numeric drills.
+
+**How the formula memory adapts to you.** The app records which aid you opened before
+each recall and whether you then got the formula right. It then ranks the kinds of aid
+by your own results. Research doesn't support teaching to a "learning style", so the
+app goes by what actually works for you.
+
+**Live AI (optional).** In Settings, choose a provider (Google Gemini, OpenAI or
+Anthropic Claude) and paste that provider's API key. The key is stored in your
+browser, or in `_hub/study_guides.db` if you use the desktop app, and is sent only to that provider. Don't share
+that file. Default models: `gemini-2.5-flash`, `gpt-4o-mini`, `claude-haiku-4-5`. Model
+names change, so edit the field if a call fails, and use the Test button to check.
+
+Progress is saved in the browser you use. Use Settings → Export progress to back it up,
+move it to another computer, or feed `/study-review` (below).
+
+## Study Hub: one app for every course
+
+`Study Hub.html`, in the workspace root, opens one app for all your courses. Export builds
+it automatically, or run `python _system/tools/guide.py hub`.
+- The **All courses** view shows each course's exam countdown, cards due, test accuracy
+  and weakest chapter, plus today's block from your study plan.
+- The **mixed daily session** interleaves due cards from every course, then gives a
+  10-question test weighted toward your nearest exam and your weakest chapters. Mixing
+  subjects like this helps you remember them longer.
+- Pick a single course in the menu at the top to use Feynman, Formulas or Mock exam for
+  that course.
+- The hub and the single-course apps share progress when you open them in the same
+  browser (confirmed for Chrome and Edge over `file://`). For Firefox, Safari, or a
+  standalone desktop app window, run
+  `python _system/tools/guide.py serve --app` (or pass `"Courses/<Course>"` before `--app`).
+
+## Targeted review: `/study-review`
+
+After a week or so of practice:
+1. In the app or hub, open Settings → **Export progress**.
+2. Save the file in `Courses/<course>/_guide/progress/`.
+3. Run `/study-review <course>`.
+
+The agent sees exactly what you get wrong: which questions, which wrong option you
+chose, the formulas you forget, which memory aids failed you, and Feynman topics under
+70%. It writes `<Course> - Review R1.pdf`, a short PDF covering only those areas:
+- the misconception behind each wrong answer;
+- new exercises with hidden answers;
+- a new kind of memory aid for each forgotten formula.
+
+It also adds the new questions and aids to the app. Repeat whenever you like (R2, R3 …).
+
+## Study plan around your exam dates: `/study-schedule`
+
+Tell the agent your exam dates, minutes per day and days off. It writes
+`planner/exams.json` (example: `planner/exams.example.json`) and runs
+`guide.py schedule`, which produces:
+- `planner/study-plan.md`: a day-by-day plan. Each day has a 30-minute hub review, then
+  chapters from several courses interleaved, giving the most time to the most urgent
+  exam. Checkpoint tests come after their chapters. A timed mock exam is 2-6 days before
+  each exam, and a final review the day before.
+- `planner/study-plan.ics`: import it into Google Calendar, Outlook or iPhone Calendar.
+- Warnings when a course doesn't fit before its exam, with what to change.
+
+Re-run it whenever things change. Import the new calendar file into a separate
+"Study plan" calendar, so you can delete the old version in one go.
+
+## Save points and undo (Git)
+
+After every chapter, plan approval and review, the agent runs
+`guide.py commit "Courses/<course>" C03 done`, which saves a checkpoint in a separate Git repository, `Courses/.savepoints`.
+It exists only on your computer and is created the first time.
+- **To undo the last chapter:** `git --git-dir=Courses/.savepoints revert HEAD`, or ask the agent to "undo the last chapter".
+- **To see the history:** `git --git-dir=Courses/.savepoints log --oneline`.
+- Your guides are made from your professors' material, so never push that repository anywhere public.
+- The first time, Git may ask for your name: run `git config --global user.name "Your Name"` and
+  `git config --global user.email "you@example.com"`.
+
+## Saving tokens (and your usage limits)
+
+The kit is built to spend tokens on thinking, not on re-reading:
+
+| What | How it saves |
+|---|---|
+| **Text cache** | `guide.py extract` turns each PDF into page-numbered text once. A PDF page read directly costs about 2,500 tokens; as text it's usually 300-500. The agent opens a PDF page only when its formulas or tables come out garbled. |
+| **Cleaned text** | Extract also drops running headers and footers (university name, "slide 7/40") and folds slide build-ups: when slide 4 only adds a bullet to slide 3, slide 3 becomes a one-line pointer `= p. 4`. On animated lecture decks this often removes a third or more of the text. |
+| **Short, read-once instructions** | `AGENTS.md` (always loaded) is half its old size. Each template carries its own "How to write it" and "Done when" lists, so an item needs only the skill, the style guide and one template, each read once per session. About 45% fewer instruction tokens per chapter than before. |
+| **Formula index** | The agent reads a one-line-per-formula index, not the full formula registry. |
+| **Small files** | App data is stored per chapter (`bank/C03.json`, `formulas/C03.json`). Many agents read at most about 45 KB per read, and these files stay well under that. |
+| **Cheaper model for app content** | The `app-content-writer` subagent runs on a fast, cheap model (Haiku in Claude Code, Flash in Antigravity) and works from the finished chapter, not the PDFs. |
+| **Tests and exam from a digest** | `guide.py digest` prints each finished chapter's key takeaways, formula IDs, solved-exercise answers and the app questions already used. Tests, the exam model and `/study-review` read that instead of whole chapters (typically 3-6x fewer tokens). |
+| **Single-item commands** | `guide.py next`, `set-status` and `finish` return just the next item's ~200-token manifest, flip status, and bundle scoped `validate` + `coverage` + `pages` + `commit` so agents never re-read `plan.json` (~5K+ tokens) twice per chapter. |
+| **Isolated chapter writer** | In `/study-all`, the `chapter-writer` subagent writes each chapter in a fresh context instead of accumulating every chapter's PDF text in one growing thread ($O(N)$ instead of $O(N^2)$). |
+| **Self-contained subagent** | The app-content writer reads one compact guide instead of the guide plus two JSON schemas. |
+| **Python does the mechanical work** | Validation, page counts, formula sheets, the PDF and the app cost zero tokens. |
+| **Progress on disk** | `plan.json` holds the state, so starting a fresh chat loses nothing. Do it whenever a chat gets long. |
+
+**Which model to use in the main chat:**
+
+| Work | Model |
+|---|---|
+| `/study-plan` | A fast model is fine (Gemini Flash, Claude Sonnet or Haiku, a "mini" OpenAI model) |
+| Lectures and seminars (`/study-next`, `/study-all`) | Your agent's strongest model, or high reasoning effort, because this is where exercises get solved |
+| Mock exam, `/study-check` | The strongest model |
+| App content | Automatic in Claude Code (Haiku) and Antigravity (Flash). Other agents do it themselves |
+
+**Usage log:** `guide.py usage "Courses/Finance"` (also run by export) writes
+`_guide/usage.md`, an estimate of the tokens each chapter read and wrote. For your real
+quota, use your agent's usage view (for example `/usage` in Claude Code or the Antigravity CLI).
+
+## Page budget: up to 90-100 pages, less when there's less material
+
+`extract` prints a **suggested page budget** scaled to your files (about one guide page per
+1,400 tokens of lecture and seminar text, plus the cheatsheet, tests and exam). A full
+semester lands at 90-95 pages; a single lecture gets 10-15 pages and no checkpoint test.
+`/study-plan` starts from that number, and the PDF never goes over 100 pages.
+
+## The learning science behind it
+
+Every technique in the kit is one that controlled studies with students support. The
+two rated most useful in the big review by Dunlosky et al. (2013) are the backbone:
+
+| Technique | Evidence | Where it is in the kit |
+|---|---|---|
+| **Retrieval practice** (testing yourself) | Highest utility in Dunlosky et al. 2013; Roediger & Karpicke 2006 | Hidden answers, self-checks, brain dump, flashcards, checkpoint tests, mock exam |
+| **Spaced practice** | Highest utility in Dunlosky et al. 2013; Cepeda et al. 2006 | FSRS flashcards, tests spread through the course, `/study-schedule`, "redo the misses 2-3 days later" |
+| **Interleaving** | Rohrer & Taylor 2007; moderate utility in Dunlosky | Mixed variants in seminars, mixed tests, "which method fits?" questions, mixed Study Hub sessions |
+| **Pretesting** (guess before you learn) | Meta-analyses of the prequestion effect (2023) | "Before you read" questions at the start of every lecture |
+| **Worked and faded examples** | Worked-example effect (Sweller); backward fading (Renkl & Atkinson) | Full step-by-step solutions, then a completion variant where you finish the steps |
+| **Self-explanation** | Chi et al.; moderate utility in Dunlosky | "Explain it to yourself" prompt in every worked example |
+| **Confidence + feedback** (hypercorrection) | Butterfield & Metcalfe 2001: errors made with high confidence are corrected best once you see the answer | "I'm sure" tick in app tests, S/U marks on paper tests; `/study-review` fixes sure-but-wrong answers first |
+| **Successive relearning** | Rawson & Dunlosky | Review PDFs and missed questions are redone a few days later |
+| **Explanation feedback** | Butler et al. 2013: explaining *why* beats showing the right answer, especially for transfer | Every mcq explanation is a worked solution plus one line per wrong option |
+| **Varied practice** | Variability-of-practice studies (e.g. Likourezos & Kalyuga): the same skill with changing numbers transfers better than repeating one item | Numeric drills with `vary`: fresh numbers on every attempt, answer computed by the app |
+| **Spacing tied to the exam date** | Cepeda et al. 2008: the best gap between reviews depends on how far away the test is | Flashcards are never scheduled past your exam date; each gets a last look before it |
+| **What the exam actually asks** | Transfer-appropriate processing: practise in the form you'll be tested | `exam_focus` from past exams and problem sets gets more pages and a ⭐ |
+| **Relearning to criterion** | Rawson & Dunlosky (successive relearning); Butler & Roediger 2008: feedback removes the false "lures" a wrong MCQ answer can plant | "Retry the ones I missed" after every test, until each is right once |
+| **Calibration** | Judgement-of-learning research: students overestimate what they know; feedback on confidence vs accuracy improves study choices | "Right when you were sure" and exam-day readiness on Today and in the hub |
+| **Clean questions** | Item-writing-flaw research (Haladyna; Moore et al. 2023 on rule-based and GPT-4 checks of MCQs) | `validate` warns on guessing cues; a second model answers every question blind (`guide.py judge`) |
+| **Teaching it** (Feynman) | Learning-by-teaching studies | Feynman role-play in the app |
+| **FSRS-6 same-day scheduling** | Open Spaced Repetition FSRS-6 (21 parameters, Anki 25.07+) | Same-day review stability & adaptive forgetting curve in Active Recall |
+| **Erroneous worked examples** | Cognitive Load Theory & Productive Failure meta-analyses | "Spot the mistake" variant (`V2`) in seminars and `/study-review` |
+| **Generative retrieval before recognition** | Langers et al. 2024; Pan & Rickard transfer reviews | "Cover choices first" toggle on app MCQs |
+| **Socratic AI tutoring** | Kestin, Miller et al., *Scientific Reports* 2025 (RCT, $n=194$) | "Socratic hint (AI)" button on numeric drills (one guiding step at a time, never the final number) |
+| **Contrasting cases** | STEM concept-mapping & contrasting-cases meta-analyses | "Looks similar, different method" comparison table in lectures |
+
+What the kit avoids: re-reading and highlighting (low utility in Dunlosky et al.), and
+"learning styles", which the evidence doesn't support. Mnemonics are offered only where a
+formula's structure is arbitrary; derivations and intuitions come first.
+
+## Ideas borrowed from similar projects
+
+| Project | Idea | In the kit as |
+|---|---|---|
+| [tutor-skills](https://github.com/bevibing/tutor-skills) (Claude Code skill → Obsidian vault) | An "Exam Traps" page on the dashboard | An auto-built **Exam traps** page before the exam model, from every "Common mistake" and formula pitfall |
+| [anki-llm-prompt-engineering](https://github.com/frederik-hoeft/anki-llm-prompt-engineering) | A page-coverage gate, and past exams as evidence of what matters | `guide.py coverage` and `exam_focus` in the plan; lists on flashcards state their count |
+| [Etude](https://github.com/Zibhelina/etude) (FSRS app) | Exam deadlines in the scheduler; numeric cards with generated numbers; a "recall readiness" target | The exam-date cap, `vary` drills and the exam-day readiness figure |
+| [FSRS Helper](https://github.com/open-spaced-repetition/fsrs4anki-helper) (Anki add-on) | Load balancing; leech handling | Interval spread so reviews don't pile up; leech notice on cards forgotten 4+ times |
+| [Loom](https://github.com/Polaris-Aeterna/loom-notes) (fill-in notes) | Notes you fill in, not only read | The completion (faded) variant in every seminar |
+
+## Things to know
+
+- **`[!warning] Check`** means the agent's answer disagrees with your slides. Look at the
+  slide and decide, because slides contain typos too.
+- **`[Supplement]`** marks content that isn't in your files.
+- **Language:** the guide uses your files' language. Romanian is written as natural
+  academic Romanian, with the English term in parentheses on first use.
+- **Running it by hand:** `python _system/tools/guide.py export "Courses/Finance"`. The other
+  commands are status, validate, pages, cheatsheet, assemble, pdf and app.
+- **No Edge or Chrome found?** Open `_guide/_build/pdf/print.html` in any browser and
+  print it to PDF (Ctrl+P → Save as PDF).
+- **Example:** `_system/example/Investitii directe (sample)/` is a finished mini-course.
+  Run
+  `python _system/tools/guide.py export "_system/example/Investitii directe (sample)"` to build its PDF and Practice App
+  (the sample is in Romanian and was written for this kit).
+- **Older tools:** if your Gemini tool only reads `GEMINI.md`, copy `AGENTS.md` to
+  `GEMINI.md`.
+
+## Folder map
+
+```
+Study Guides/
+  AGENTS.md                         always-on rules every agent follows
+  CLAUDE.md                         imports AGENTS.md for Claude Code
+  CHAT-MODE.md                      how to use the kit in ChatGPT, Claude.ai or Gemini chats
+  .claude/                          Claude Code copies (generated by guide.py sync-agents)
+  .agents/skills/
+    study-plan/  study-next/  study-all/  study-export/  study-check/  study-review/  study-schedule/
+  .agents/agents/
+    chapter-writer.md               isolated single-chapter worker used by /study-all
+    app-content-writer.md           cheap-model subagent that writes each chapter's app content
+    question-checker.md             cheap-model subagent that answers each chapter's questions blind
+  _system/
+    app/                            the practice-app engine (same for every course)
+    ui/                             source of the app's interface (Libraries.dev, Bencho, shadcn/ui)
+    pdf/                            PDF print template
+    lib/  vendor/                   Markdown + math rendering (KaTeX, marked; MIT licensed)
+    templates/  schemas/            chapter layouts, data formats
+    style-guide.md  quality-checklist.md  app-content-guide.md
+    tools/guide.py                  status, validate, pages, cheatsheet, assemble, pdf, app, export,
+                                    merge, extract, digest, coverage, judge, usage, sync-agents,
+                                    commit, weak, review-pdf, hub, schedule  (run with --help)
+    example/                        a finished sample course
+    share/                          the leak check and the list of files allowed in this repository
+  planner/                          exams.json -> study-plan.md / .ics (from /study-schedule)
+  Study Hub.html                    one app for all courses (generated)
+  Courses/                          your course folders go here
+```
+
+## Help improve it
+
+Bug reports, fixes and new ideas are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). To report a leak or a security
+problem, see [SECURITY.md](SECURITY.md).
+
+The kit is under the [MIT licence](LICENSE). The bundled libraries keep their own licences: see
+[THIRD_PARTY.md](THIRD_PARTY.md).

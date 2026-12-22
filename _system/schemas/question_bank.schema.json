@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Practice-app question bank. Written per chapter in _guide/bank/<ID>.json as {\"unit\": \"C03\", \"items\": [...]}; merged by guide.py into _guide/question_bank.json",
+  "description": "Everything the course's practice app uses besides formulas. Four kinds: feynman (the app's AI plays a curious STUDENT and the user answers as the PROFESSOR), formula_drill, mcq (multiple choice with a worked solution), recall (flashcards for spaced repetition).",
+  "type": "object",
+  "required": ["course", "version", "items"],
+  "properties": {
+    "course": {"type": "string"},
+    "version": {"type": "integer", "const": 1},
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "kind", "unit", "source"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^Q-[CS]\\d{2}-(F|D|M|R)\\d{2}$", "description": "Q-<unit>-<letter><nn>. Letter: F feynman, D formula_drill, M mcq, R recall. Example: Q-C03-M04"},
+          "kind": {"enum": ["feynman", "formula_drill", "mcq", "recall"]},
+          "unit": {"type": "string", "description": "Lecture or seminar ID from plan.json, e.g. C03"},
+          "source": {"type": "string", "description": "File and page/slide"},
+          "difficulty": {"type": "integer", "minimum": 1, "maximum": 3},
+          "review": {"type": "string", "description": "Set by study-review, e.g. R1: the item was added for a targeted review"},
+
+          "concept": {"type": "string", "description": "feynman: the idea being explained"},
+          "persona": {"type": "string", "description": "feynman: how the AI student behaves, e.g. 'first-year who confuses NPV with profit'"},
+          "student_prompt": {"type": "string", "description": "feynman and formula_drill: the opening question, in the student's voice"},
+          "must_cover": {"type": "array", "items": {"type": "string"}, "description": "feynman: at least 3 key points a complete professor answer contains (the app grades against them)"},
+          "misconceptions": {
+            "type": "array",
+            "description": "feynman: wrong claims the AI student voices to see whether the professor catches them",
+            "items": {"type": "object", "required": ["claim", "correction"], "properties": {"claim": {"type": "string"}, "correction": {"type": "string"}}}
+          },
+          "follow_ups": {"type": "array", "items": {"type": "string"}, "description": "feynman: deeper 'but why?' questions"},
+
+          "formula_id": {"type": "string", "description": "formula_drill: must exist in formulas.json"},
+          "drill_type": {"enum": ["state", "variables", "when_to_use", "intuition", "derive", "apply"], "description": "formula_drill"},
+          "expected_answer": {"type": "string", "description": "formula_drill: model answer (Markdown, $math$)"},
+          "numeric": {
+            "type": "object",
+            "description": "formula_drill with drill_type 'apply': the app checks the typed number",
+            "required": ["inputs", "answer"],
+            "properties": {
+              "inputs": {"type": "object"},
+              "answer": {"type": "number"},
+              "tolerance": {"type": "number", "default": 0.01},
+              "expr": {"type": "string", "description": "Formula in input names using + - * / ** ( ) [ ] and exp, log, ln, sqrt, abs, pow, min, max, round, sum"},
+              "vary": {
+                "type": "object",
+                "description": "Map of input name to [min, max] or [min, max, step] for fresh random draws in the app",
+                "additionalProperties": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 3,
+                  "items": {"type": "number"}
+                }
+              }
+            }
+          },
+
+          "question": {"type": "string", "description": "mcq: question text (Markdown, $math$)"},
+          "options": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "string"}, "description": "mcq: exactly 4 distinct options; distractors are the typical mistakes"},
+          "correct": {"type": "integer", "minimum": 0, "maximum": 3, "description": "mcq: index of the correct option"},
+          "explanation": {"type": "string", "description": "mcq: the AI-written worked solution: method, steps with numbers, why each distractor is wrong"},
+          "formula_ids": {"type": "array", "items": {"type": "string"}},
+
+          "front": {"type": "string", "description": "recall: prompt side (one atomic idea)"},
+          "back": {"type": "string", "description": "recall: answer side"}
+        }
+      }
+    }
+  }
+}

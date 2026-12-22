@@ -1,0 +1,31 @@
+/* Glue between the library components and the page. Tokens come from app.css. */
+.ui-native { position: absolute !important; width: 1px !important; height: 1px !important; min-height: 0 !important; margin: -1px !important; padding: 0 !important; border: 0 !important; overflow: hidden !important; clip-path: inset(50%) !important; white-space: nowrap !important; }
+.ui { font-family: var(--font-ui); }
+.ui > .liq-well { vertical-align: middle; }
+.ui .chk-box { margin-top: 0.15rem; }
+input.ui-native:focus-visible + .ui .chk-box { outline: 2px solid var(--signal); outline-offset: 3px; }
+.ui .liq-sw:focus-visible { outline: 2px solid var(--signal); outline-offset: 3px; }
+/* fields */
+.ui-field { flex: 1 1 13rem; min-inline-size: 10rem; max-inline-size: 26rem; }
+.ui-field .lbi { display: block; padding-block: 8px; }
+.ui-field .lbi-box { inline-size: 100%; }
+.ui-field .lbi-label { font-size: 14px; }
+.ui-field .lbi[data-up="true"] .lbi-label { transform: translateY(-50%) translateY(-22px) scale(0.78); }
+.ui-field input.lbi-field { min-block-size: 0; max-inline-size: none; padding: 0 14px 0 var(--lbi-x); border: 0; background: transparent; font-size: 15px; box-shadow: none; outline: none; }
+/* segmented control */
+.bdg.bdg-bare { padding: 0; background: none; border-radius: 0; }
+.bdg-bare .bdg-seg { height: 38px; border-radius: 12px; }
+.bdg-bare .bdg-seg-opt { border-radius: 10px; }
+/* cards that are one component */
+[data-widget="readiness"] .bdg { inline-size: 100%; margin-inline: auto; padding: 0; }
+[data-widget="readiness"] .bdg-plot svg { margin-inline: auto; max-inline-size: 100%; }
+[data-widget="tests"] .stb { padding: 0; margin-inline: auto; }
+[data-widget="orb"] { display: inline-block; vertical-align: -5px; margin-inline-end: 0.5rem; }
+/* beams */
+.ui-beam-sticky { position: sticky; inset-block-start: 4.4rem; z-index: 30; margin-block-end: 0.9rem; }
+.ui-beam-sticky .test-topbar { position: static; margin: 0; }
+.ui-beam-button { display: inline-block; }
+:is(.wks-track):focus-visible { outline-color: var(--signal); }
+/* header */
+.theme-toggle-btn[hidden] { display: none; }
+.theme-toggle-btn > span { display: inline-grid; place-items: center; }

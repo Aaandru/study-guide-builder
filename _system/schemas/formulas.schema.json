@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Formula registry. Written per chapter in _guide/formulas/<ID>.json as {\"unit\": \"C03\", \"formulas\": [...]}; merged by guide.py into _guide/formulas.json",
+  "description": "Single source of truth for every formula. The cheatsheet is generated from it, and the practice app reads it.",
+  "type": "object",
+  "required": ["course", "formulas"],
+  "properties": {
+    "course": {"type": "string"},
+    "formulas": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "latex", "variables", "when_to_use", "unit", "source"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^F-[CS]\\d{2}-\\d{2}$", "description": "F-<unit where first introduced>-<nn>, e.g. F-C03-01"},
+          "name": {"type": "string", "description": "Name in the guide's language, with the English term in parentheses"},
+          "latex": {"type": "string", "description": "LaTeX without surrounding $ signs"},
+          "variables": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["symbol", "meaning"],
+              "properties": {
+                "symbol": {"type": "string", "description": "LaTeX symbol, e.g. CF_t"},
+                "meaning": {"type": "string"},
+                "unit": {"type": "string", "description": "e.g. lei, %, years"}
+              }
+            }
+          },
+          "when_to_use": {"type": "string"},
+          "assumptions": {"type": "array", "items": {"type": "string"}},
+          "common_mistakes": {"type": "array", "items": {"type": "string"}},
+          "topic": {"type": "string", "description": "Cheatsheet section heading"},
+          "unit": {"type": "string", "description": "Unit ID where it is introduced"},
+          "source": {"type": "string", "description": "File and page/slide"},
+          "related": {"type": "array", "items": {"type": "string"}, "description": "Other formula IDs"},
+          "supplement": {"type": "boolean", "description": "true if not in the course files"},
+          "memory": {
+            "type": "object",
+            "description": "Memory aids shown in the practice app. Write at least 3 of the 5. Each must be mathematically correct and specific to this formula.",
+            "properties": {
+              "intuition": {"type": "string", "description": "Why the formula has this shape, as a short story or analogy (Markdown, $math$)"},
+              "mnemonic": {"type": "string", "description": "A memorable phrase or acronym for the structure or signs"},
+              "derivation": {"type": "array", "items": {"type": "string"}, "description": "3-6 short steps that rebuild the formula from something simpler"},
+              "chunks": {
+                "type": "array",
+                "description": "The formula split into parts, each with its meaning",
+                "items": {"type": "object", "required": ["part", "meaning"], "properties": {"part": {"type": "string", "description": "LaTeX of the piece"}, "meaning": {"type": "string"}}}
+              },
+              "example": {"type": "string", "description": "A tiny numeric example worked in 2-3 lines"},
+              "extra": {"type": "array", "items": {"type": "string"}, "description": "Extra aids added by study-review; shown in the app as 'Review aid'"}
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,150 @@
+{
+ "unit": "C01",
+ "formulas": [
+  {
+   "id": "F-C01-01",
+   "name": "Valoarea actualizată netă (NPV)",
+   "latex": "VAN = \\sum_{t=0}^{n} \\frac{CF_t}{(1+k)^t}",
+   "variables": [
+    {
+     "symbol": "CF_t",
+     "meaning": "fluxul de numerar din anul t",
+     "unit": "lei"
+    },
+    {
+     "symbol": "k",
+     "meaning": "costul capitalului",
+     "unit": "%"
+    },
+    {
+     "symbol": "n",
+     "meaning": "durata proiectului",
+     "unit": "ani"
+    }
+   ],
+   "when_to_use": "Decizia de acceptare a unui proiect și alegerea între proiecte mutual exclusive.",
+   "assumptions": [
+    "fluxuri estimate cert",
+    "k constant pe toată durata"
+   ],
+   "common_mistakes": [
+    "actualizarea investiției din anul 0",
+    "folosirea unei rate nominale cu fluxuri reale"
+   ],
+   "topic": "Criterii de evaluare",
+   "unit": "C01",
+   "source": "sample",
+   "memory": {
+    "intuition": "Fiecare flux «călătorește în timp» înapoi până azi și pierde $k\\%$ pe fiecare an parcurs. VAN este suma bagajelor care ajung acasă.",
+    "mnemonic": "**S-A-N**: *Scazi* investiția, *Actualizezi* fiecare flux, *Nu uiți* exponentul $t$.",
+    "derivation": [
+     "Valoarea viitoare: $VV = VP(1+k)^t$.",
+     "Deci $VP = \\frac{VV}{(1+k)^t}$.",
+     "Aplici pentru fiecare an $t$ și aduni.",
+     "Anul 0 are $(1+k)^0 = 1$, deci investiția intră nemodificată."
+    ],
+    "chunks": [
+     {
+      "part": "\\sum_{t=0}^{n}",
+      "meaning": "adună toți anii, inclusiv anul 0"
+     },
+     {
+      "part": "CF_t",
+      "meaning": "cât intră sau iese în anul t"
+     },
+     {
+      "part": "(1+k)^t",
+      "meaning": "cât de mult «se micșorează» fluxul până azi"
+     }
+    ],
+    "example": "$-100 + \\frac{110}{1.1} = 0$: un proiect care oferă exact rentabilitatea cerută are VAN zero."
+   }
+  },
+  {
+   "id": "F-C01-02",
+   "name": "Rata internă de rentabilitate (IRR)",
+   "latex": "\\sum_{t=0}^{n} \\frac{CF_t}{(1+RIR)^t} = 0",
+   "variables": [
+    {
+     "symbol": "RIR",
+     "meaning": "rata la care VAN devine zero",
+     "unit": "%"
+    },
+    {
+     "symbol": "CF_t",
+     "meaning": "fluxul de numerar din anul t",
+     "unit": "lei"
+    }
+   ],
+   "when_to_use": "Compararea randamentului proiectului cu costul capitalului.",
+   "common_mistakes": [
+    "compararea RIR între proiecte de mărimi diferite",
+    "ignorarea RIR multiple la fluxuri cu semne alternante"
+   ],
+   "topic": "Criterii de evaluare",
+   "unit": "C01",
+   "source": "sample",
+   "memory": {
+    "intuition": "RIR este «ruperea» proiectului: rata maximă de finanțare la care proiectul încă nu pierde bani.",
+    "mnemonic": "Aceeași formulă ca VAN, dar **egalată cu zero** și cu necunoscuta pusă în locul lui $k$.",
+    "chunks": [
+     {
+      "part": "= 0",
+      "meaning": "căutăm rata care anulează VAN"
+     },
+     {
+      "part": "RIR",
+      "meaning": "necunoscuta: nu are formulă explicită"
+     }
+    ],
+    "example": "Pentru $-100, 110$: $-100 + \\frac{110}{1+RIR} = 0$, deci $RIR = 10\\%$."
+   }
+  },
+  {
+   "id": "F-C01-03",
+   "name": "Interpolarea liniară a RIR",
+   "latex": "RIR \\approx k_1 + (k_2 - k_1)\\frac{VAN_1}{VAN_1 - VAN_2}",
+   "variables": [
+    {
+     "symbol": "k_1",
+     "meaning": "rata la care VAN este pozitiv",
+     "unit": "%"
+    },
+    {
+     "symbol": "k_2",
+     "meaning": "rata la care VAN este negativ",
+     "unit": "%"
+    },
+    {
+     "symbol": "VAN_1",
+     "meaning": "VAN la rata $k_1$",
+     "unit": "lei"
+    },
+    {
+     "symbol": "VAN_2",
+     "meaning": "VAN la rata $k_2$",
+     "unit": "lei"
+    }
+   ],
+   "when_to_use": "Estimarea RIR fără calculator financiar, între două rate apropiate.",
+   "common_mistakes": [
+    "scăderea greșită când $VAN_2$ este negativ",
+    "alegerea unor rate prea depărtate"
+   ],
+   "topic": "Criterii de evaluare",
+   "unit": "C01",
+   "source": "sample",
+   "memory": {
+    "intuition": "Unești printr-o linie dreaptă două puncte de pe curba VAN și vezi unde taie axa. Fracția spune ce parte din drum ai parcurs până la zero.",
+    "mnemonic": "**«Pornesc de jos, merg o fracțiune din pas»**: $k_1$ + pas × (cât VAN aveai / cât VAN pierzi pe tot pasul).",
+    "derivation": [
+     "Panta dreptei: $\\frac{VAN_2 - VAN_1}{k_2 - k_1}$.",
+     "Căutăm rata unde dreapta ajunge la 0.",
+     "$0 = VAN_1 + panta \\cdot (RIR - k_1)$.",
+     "Rezolvi pentru RIR și obții formula."
+    ],
+    "example": "$VAN(6\\%) = 33.03$, $VAN(8\\%) = -15.14$: $6 + 2 \\cdot \\frac{33.03}{48.17} = 7.37\\%$."
+   }
+  }
+ ]
+}

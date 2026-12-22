@@ -1,0 +1,65 @@
+---
+name: study-next
+description: Writes the next pending chapter of an approved study-guide plan (one lecture, one seminar, one checkpoint test, the formula cheatsheet or the exam model), plus that chapter's practice-app content, validates it and stops. Use when the student says "next", "continue", "do the next lecture/seminar" or "/study-next", optionally with a count such as "next 3". To do all chapters without stopping, use study-all instead.
+---
+
+# /study-next: write the next plan item
+
+One item per run, so the student can read it before the next. `/study-all` runs these
+same steps without stopping.
+
+## Before writing
+1. Course: the one named, else the only course with pending items (several: ask).
+2. `python _system/tools/guide.py next "Courses/<Course>"` (compact manifest for the next
+   item — do not read `plan.json`). If it prints `NOT APPROVED`, stop and ask for approval.
+   If `ALL DONE`, run `guide.py export`. Otherwise run
+   `python _system/tools/guide.py set-status "Courses/<Course>" <ID> in_progress`.
+3. Read, once per session: `_system/style-guide.md` and the template for this kind. Each
+   template starts with "How to write it", which is the only instruction you need for
+   that kind.
+
+   | kind | template | read as source |
+   |---|---|---|
+   | course | `templates/course-unit.md` | `_guide/_text/` of its sources |
+   | seminar | `templates/seminar-unit.md` | `_guide/_text/` of its sources |
+   | test | `templates/checkpoint-test.md` | `guide.py digest "<course>" <covers…>` |
+   | exam | `templates/exam-model.md` | `guide.py digest "<course>" all` + past exam text |
+   | cheatsheet | none | see below |
+
+4. Course and seminar: read the item's cache files completely (in parts if long). Cite
+   pages from the `## p. N` headings. Lines like `## p. 4 = p. 5` are slide build-ups
+   whose text is all on the later page. Read `_guide/formula-index.md` for existing IDs.
+   If `_text/` is missing or stale, run `guide.py extract` first.
+
+## Write
+Follow the template. Course and seminar: always write per-chapter files
+`_guide/formulas/<ID>.json` (`{"unit": "<ID>", "formulas": [...]}`; fields in
+`_system/app-content-guide.md`) and `_guide/bank/<ID>.json` (`{"unit": "<ID>", "items": [...]}`)
+before citing IDs; reuse existing IDs, never duplicate. Never write directly to the merged
+`formulas.json` / `question_bank.json` or invent other folders like `_fragments/`.
+Then hand the app content to the `app-content-writer` subagent with the course folder and
+the item ID (no subagents: do it yourself from the finished chapter, following
+`_system/app-content-guide.md`).
+
+**Blind check (course and seminar).** Run `guide.py judge "Courses/<Course>" <ID>`, give
+the sheet to the `question-checker` subagent (a different, cheaper model answers without
+the key), then run the same command again. Fix every `CHECK` line: the key, the question
+or the chapter is wrong, or the question is ambiguous. `guide.py judge` auto-deletes
+`_build/judge-<ID>.answers.json` when all items pass; if you fixed `CHECK` lines, delete
+it once done. Without subagents, skip this step and say so
+in the report: a model checking its own questions misses most of its own errors.
+
+**cheatsheet:** search every unit for its formulas heading (don't read whole units),
+add anything missing to the right `formulas/<ID>.json`, then run
+`guide.py cheatsheet "Courses/<Course>"`. Never write the cheatsheet by hand.
+
+## After writing
+1. `python _system/tools/guide.py finish "Courses/<Course>" <ID>` (runs scoped `validate`,
+   `coverage`, `pages`, sets `<ID>` to `done`, and commits in one call). If it reports
+   validation errors, important uncited pages in `_text/`, or >15% page overrun (cut
+   repetition, never solved steps), fix them and run `finish` again.
+2. Check the template's "Done when" list and fix what fails.
+3. All items done → `guide.py export "Courses/<Course>"` (PDF + app; over 100 pages →
+   shorten the longest units, export again).
+4. Report in ≤5 lines: what you wrote, pages vs budget, app items, `Check` flags, next
+   item. Then STOP unless the student asked for more.

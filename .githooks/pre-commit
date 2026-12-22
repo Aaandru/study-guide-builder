@@ -1,0 +1,7 @@
+#!/bin/sh
+# On Windows "python3" can be a shortcut to the Store, so take the first one that really runs.
+for py in python3 python py; do
+  if "$py" -c "" >/dev/null 2>&1; then exec "$py" _system/share/check.py --staged; fi
+done
+echo "Python was not found, so the leak check could not run. Nothing was committed or pushed."
+exit 1

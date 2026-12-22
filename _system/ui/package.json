@@ -1,0 +1,21 @@
+{
+  "name": "study-guides-ui",
+  "private": true,
+  "description": "Interface components of the practice app. Built into ../app/ui.js and ../app/ui.css.",
+  "scripts": {
+    "build": "esbuild src/main.tsx --bundle --minify --format=iife --target=es2021 --jsx=automatic --define:process.env.NODE_ENV='\"production\"' --legal-comments=eof --outfile=../app/ui.js"
+  },
+  "dependencies": {
+    "@base-ui/react": "1.10.0",
+    "border-beam": "1.4.1",
+    "cmdk": "1.1.1",
+    "esbuild": "0.28.2",
+    "framer-motion": "15.0.3",
+    "lucide-react": "1.95.0",
+    "motion": "15.0.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "sonner": "2.0.8",
+    "thinking-orbs": "0.3.2"
+  }
+}

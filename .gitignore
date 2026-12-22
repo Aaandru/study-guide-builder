@@ -1,0 +1,41 @@
+# Your course files and the guides made from them never go into this repository.
+# Save points for your guides go to a separate local repository inside Courses/ (guide.py makes it).
+/Courses/*
+!/Courses/README.md
+
+# Personal data: progress, exam dates, keys, your own list of private words
+/_hub/
+/_backups/
+/planner/*
+!/planner/exams.example.json
+progress*.json
+weak-points.md
+.env*
+settings.local.json
+.private-words.txt
+
+# Documents and builds
+*.pdf
+*.ppt*
+*.doc*
+*.xls*
+*.zip
+*.exe
+*.lnk
+*.db*
+/Study Hub.html
+__pycache__/
+node_modules/
+_build/
+_text/
+/_system/example/*/_guide/app/
+/_system/example/*/_guide/*.html
+/_system/example/*/_guide/* - Study Guide.md
+/_system/example/*/_guide/formulas.json
+/_system/example/*/_guide/question_bank.json
+/_system/example/*/_guide/formula-index.md
+/_system/example/*/_guide/usage.md
+/_system/example/*/_guide/tests/*-formulas.md
+
+# Third-party components whose licence does not allow republishing
+kobra/

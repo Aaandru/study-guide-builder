@@ -1,0 +1,15 @@
+{
+  "course": "Investitii directe (sample)",
+  "language": "ro",
+  "approved": true,
+  "page_budget": 24,
+  "words_per_page": 450,
+  "exam_format": {"duration_min": 90, "structure": "Subiectul I teorie (3p), Subiectul II problemă (6p), 1p oficiu", "allowed_materials": "calculator, fără fișă de formule", "source": "sample"},
+  "items": [
+    {"id": "C01", "kind": "course", "title": "Criterii de evaluare a proiectelor: VAN și RIR", "sources": [], "pairs_with": "S01", "output": "units/C01-van-rir.md", "pages": 5, "status": "done", "notes": "Sample content written for the kit, not from a real course"},
+    {"id": "S01", "kind": "seminar", "title": "Aplicații VAN și RIR", "sources": [], "pairs_with": "C01", "output": "units/S01-aplicatii-van-rir.md", "pages": 5, "status": "done"},
+    {"id": "T1", "kind": "test", "title": "Test de verificare 1", "covers": ["C01", "S01"], "output": "tests/T1.md", "pages": 3, "status": "done"},
+    {"id": "CHEATSHEET", "kind": "cheatsheet", "title": "Fișă de formule", "output": "cheatsheet.md", "pages": 3, "status": "done"},
+    {"id": "EXAM", "kind": "exam", "title": "Model de examen", "output": "exam_model.md", "pages": 5, "status": "done"}
+  ]
+}

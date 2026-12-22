@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Study Guides</title>
+  <link rel="stylesheet" href="assets/katex/katex.min.css">
+  <link rel="stylesheet" href="assets/app.css">
+  <link rel="stylesheet" href="assets/ui.css">
+  <script src="assets/katex/katex.min.js"></script>
+  <script src="assets/marked/marked.min.js"></script>
+  <script src="assets/mdrender.js"></script>
+  <script src="data.js"></script>
+</head>
+<body>
+  <!-- app.js fills the ids below; ui.js draws the page links again as its own menu and adds the icons -->
+  <header class="app-bar">
+    <a class="jump-link" href="#view">Go to the page content</a>
+    <div class="app-bar-row">
+      <div class="course-area" id="course-area">
+        <a class="course-home" href="#home">
+          <span class="course-initials" id="brand-mark" aria-hidden="true">SG</span>
+          <span class="course-label" id="course-name">Course</span>
+        </a>
+      </div>
+      <nav class="app-pages" id="nav" aria-label="Pages">
+        <a class="nav-link" data-view="home" href="#home">Dashboard</a>
+        <a class="nav-link" data-view="track" href="#track">Study Track</a>
+        <a class="nav-link" data-view="test" href="#test">Timed Tests</a>
+        <a class="nav-link" data-view="recall" href="#recall">Active Recall</a>
+        <a class="nav-link" data-view="feynman" href="#feynman">Feynman</a>
+        <a class="nav-link" data-view="formulas" href="#formulas">Formulas</a>
+        <a class="nav-link" data-view="settings" href="#settings">Settings</a>
+      </nav>
+      <div class="app-status">
+        <button class="chip chip-test" id="nav-active-test-pill" type="button" title="Go back to the running test" hidden><span>Test Active</span> <b id="nav-active-test-value"></b></button>
+        <div class="chip chip-ready" title="How ready you are, from 0 to 100"><span>Readiness</span> <b id="nav-readiness-value">–</b></div>
+        <div class="chip chip-exam" id="nav-countdown-pill"><span>Target</span> <b id="nav-countdown-value">Set Exam Date</b></div>
+        <button class="icon-button" id="search-btn" type="button" title="Search (Ctrl+K)" aria-label="Search pages, chapters and formulas" hidden><span></span></button>
+        <button class="icon-button" id="theme-toggle-btn" type="button" title="Light or dark" aria-label="Dark theme"><span id="theme-toggle-icon"></span></button>
+      </div>
+    </div>
+  </header>
+  <main class="page" id="view" tabindex="-1"></main>
+  <footer class="page-end">
+    <span id="footer-info">Study Guides, works offline</span>
+    <span id="footer-meta">Progress stays on this computer</span>
+  </footer>
+  <div class="plain-toast" id="toast" role="status" hidden></div>
+  <script src="assets/ui.js"></script>
+  <script src="assets/app.js"></script>
+</body>
+</html>

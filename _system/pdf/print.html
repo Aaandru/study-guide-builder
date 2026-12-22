@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="__LANG__">
+<head>
+<meta charset="utf-8">
+<title>__TITLE__</title>
+<link rel="stylesheet" href="assets/katex/katex.min.css">
+<link rel="stylesheet" href="assets/print.css">
+<script src="assets/katex/katex.min.js"></script>
+<script src="assets/marked/marked.min.js"></script>
+<script src="assets/mdrender.js"></script>
+</head>
+<body>
+<div id="content"></div>
+<script id="guide-src" type="application/json">__MARKDOWN_JSON__</script>
+<script>
+(function () {
+  var LANG = "__LANG__";
+  var MODE = "__MODE__";
+  if (MODE === "review") document.body.classList.add("mode-review");
+  var L = LANG === "ro"
+    ? { answers: "Răspunsuri", see: "Răspunsul", atEnd: "la finalul capitolului" }
+    : { answers: "Answers", see: "Answer", atEnd: "at the end of the chapter" };
+  var src = JSON.parse(document.getElementById("guide-src").textContent);
+  var root = document.getElementById("content");
+  MD.render(src, root);
+
+  // Move hidden answers (folded success callouts) to the end of their chapter (each h2),
+  // so the printed guide still works for active recall.
+  var SEL = ".callout-folded.callout-success, .callout-folded.callout-question";  // answers and self-explanation prompts
+  var children = Array.prototype.slice.call(root.children);
+  var pending = [], chapterTitle = "", n = 0;
+  function flush(beforeNode) {
+    if (!pending.length) return;
+    var box = document.createElement("section");
+    box.className = "answers";
+    var h = document.createElement("h3");
+    h.textContent = L.answers + (chapterTitle ? " · " + chapterTitle : "");
+    box.appendChild(h);
+    pending.forEach(function (p) { box.appendChild(p); });
+    root.insertBefore(box, beforeNode || null);
+    pending = [];
+  }
+  children.forEach(function (el) {
+    if (el.tagName === "H2") {
+      flush(el);
+      chapterTitle = el.textContent.split("·")[0].trim();
+      n = 0;
+      return;
+    }
+    var folded = el.matches && el.matches(SEL)
+      ? [el] : Array.prototype.slice.call(el.querySelectorAll ? el.querySelectorAll(SEL) : []);
+    folded.forEach(function (c) {
+      n += 1;
+      var ref = document.createElement("p");
+      ref.className = "ans-ref";
+      var title = c.querySelector(".callout-title");
+      ref.textContent = "→ " + L.see + " " + n + " " + L.atEnd;
+      if (c.classList.contains("callout-question") && title) {   // keep the prompt visible, hide its answer
+        ref.textContent = title.textContent + " (" + L.see.toLowerCase() + " " + n + " " + L.atEnd + ")";
+        ref.className = "ans-ref ans-prompt";
+      }
+      if (title) title.textContent = n + ". " + title.textContent;
+      c.replaceWith(ref);
+      pending.push(c);
+    });
+  });
+  flush(null);
+
+  // Chapter list on the cover (guides only; targeted reviews start directly on page 1)
+  if (MODE !== "review") {
+    var toc = document.createElement("ol");
+    toc.className = "cover-toc";
+    root.querySelectorAll("h2").forEach(function (h) {
+      if (/^(Cuprins|Contents)/.test(h.textContent)) return;
+      var li = document.createElement("li");
+      li.textContent = h.textContent;
+      toc.appendChild(li);
+    });
+    var h1 = root.querySelector("h1");
+    var cover = document.createElement("section");
+    cover.className = "cover";
+    if (h1) {
+      var note = h1.nextElementSibling;
+      cover.appendChild(h1);
+      if (note && note.tagName === "BLOCKQUOTE") { note.className = "cover-note"; cover.appendChild(note); }
+    }
+    cover.appendChild(toc);
+    root.insertBefore(cover, root.firstChild);
+    // drop the markdown contents list (the cover replaces it)
+    root.querySelectorAll("h2").forEach(function (h) {
+      if (/^(Cuprins|Contents)/.test(h.textContent)) {
+        var next = h.nextElementSibling;
+        if (next && next.tagName === "UL") next.remove();
+        h.remove();
+      }
+    });
+  }
+  document.body.classList.add("ready");
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+{
+  "start": "2030-06-01",
+  "daily_minutes": 180,
+  "weekday_minutes": {"Sat": 240, "Sun": 120},
+  "days_off": ["2030-06-09"],
+  "study_start_time": "10:00",
+  "minutes_per_page": 12,
+  "review_minutes": 30,
+  "completed": {"Finance": []},
+  "exams": [
+    {"course": "Finance", "date": "2030-06-20", "time": "09:00"},
+    {"course": "Statistics", "date": "2030-06-25", "time": "12:00"}
+  ]
+}

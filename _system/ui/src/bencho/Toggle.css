@@ -1,0 +1,27 @@
+/* Adapted from Bencho (blocks/liq-toggle/Toggle.css), (c) 2026 Lorenzo Cabra, MIT. See LICENSE. */
+.liq-well {
+  display: inline-grid; flex: none;}
+.liq-sw {
+  position: relative;
+  width: 46px; height: 24px;
+  padding: 0; border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fill-on) 16%, var(--fill-slab));
+  cursor: pointer;
+  touch-action: none;
+  transition: background 420ms ease;}
+.liq-sw[data-on="true"] { background: var(--fill-on, var(--ink)); }
+.liq-sw-blobs {
+  position: absolute; inset: 0;}
+.liq-thumb {
+  position: absolute;
+  left: 0; top: 50%;
+  width: var(--liq-thumb, 36px); height: var(--liq-thumb, 36px);
+  margin-top: calc(var(--liq-thumb, 36px) / -2);
+  border-radius: 999px;
+  background: var(--fill-slab);
+  transition: background 420ms ease;}
+.liq-sw[data-on="true"] .liq-thumb { background: var(--fill-slab, var(--board)); }
+@media (prefers-reduced-motion: reduce) {
+  .liq-thumb, .liq-pill, .liq-bead { transition-duration: 160ms; }
+}

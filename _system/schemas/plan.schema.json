@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Study guide plan (Courses/<Course>/_guide/plan.json)",
+  "type": "object",
+  "required": ["course", "language", "approved", "page_budget", "items"],
+  "properties": {
+    "course": {"type": "string", "description": "Exact course folder name"},
+    "language": {"type": "string", "description": "Output language code, e.g. ro or en"},
+    "approved": {"type": "boolean", "description": "Set true only after the student approves the plan"},
+    "page_budget": {"type": "number", "maximum": 95, "description": "Total estimated pages; keep at or below 95"},
+    "words_per_page": {"type": "number", "default": 450},
+    "exam_format": {
+      "type": ["object", "null"],
+      "properties": {
+        "duration_min": {"type": "number"},
+        "structure": {"type": "string", "description": "e.g. 'Subiectul I theory 3p, II-III problems 6p, 1p oficiu'"},
+        "allowed_materials": {"type": "string"},
+        "source": {"type": "string", "description": "File the format was taken from, or 'student' or 'default'"}
+      }
+    },
+    "exam_focus": {"type": "array", "items": {"type": "string"}, "description": "Topics or problem types that past exams, assignments or problem sets test, e.g. 'NPV with unequal cash flows (Examen 2024.pdf)'"},
+    "could_not_read": {"type": "array", "items": {"type": "string"}},
+    "items": {
+      "type": "array",
+      "description": "In reading order. The assembled guide follows this order.",
+      "items": {
+        "type": "object",
+        "required": ["id", "kind", "title", "output", "pages", "status"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^(C\\d{2}|S\\d{2}|T\\d+|CHEATSHEET|EXAM)$"},
+          "kind": {"enum": ["course", "seminar", "test", "cheatsheet", "exam"]},
+          "title": {"type": "string"},
+          "sources": {"type": "array", "items": {"type": "string"}, "description": "Filenames inside the course folder"},
+          "pairs_with": {"type": "string", "description": "Seminar <-> lecture link, e.g. S03 -> C03"},
+          "covers": {"type": "array", "items": {"type": "string"}, "description": "Tests only: unit IDs covered"},
+          "output": {"type": "string", "description": "Path relative to _guide/, e.g. units/C03-npv.md"},
+          "pages": {"type": "number", "description": "Page budget for this item"},
+          "status": {"enum": ["pending", "in_progress", "done"]},
+          "notes": {"type": "string"}
+        }
+      }
+    }
+  }
+}

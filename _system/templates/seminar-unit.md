@@ -1,0 +1,72 @@
+# Template: seminar unit (kind = seminar)
+
+## How to write it
+- Seminars are where the marks are: spend the budget on solved exercises, not theory.
+- Sources: this item's `_guide/_text/` files. Theory lives in the paired lecture: link
+  to it ("see C03"), don't repeat it.
+- Solve EVERY exercise in the seminar's order and numbering. If the budget can't hold
+  them all, solve one of each type in full and put the rest in the "Solved like" table
+  with their final answers (verified in code).
+- Headings are bilingual as shown; for an English guide keep only the English half.
+- Exercise types listed in plan.json `exam_focus` get ` ⭐` in their heading.
+
+## Done when
+- Every exercise solved or in the table; every final number recomputed in code; any
+  disagreement with the source marked `> [!warning] Check`.
+- Each solved exercise has a self-explanation prompt. V1 is a faded version of a solved
+  exercise; V2 is a spot-the-mistake erroneous example; one variant mixes in an earlier chapter's method.
+- `guide.py validate` 0 errors; `guide.py pages` within +15% of budget.
+
+---
+
+# S03 · <Seminar title>
+
+> Source: <exact filename>, pages <a-b> · Theory in: C03
+
+## Recapitulare rapidă · Quick recap
+<At most 6 lines: the concepts and formula IDs this seminar uses.>
+Formulas used: F-C03-01, F-C02-04
+
+## Exerciții rezolvate · Solved exercises
+
+### Exercise 1 (p. 2)
+**Statement:** <full statement, or a faithful paraphrase if very long>
+**Given:** <every datum, with units and periods>
+**Find:** <item by item: a), b), c)>
+**Method:** <formula IDs + one sentence on why this method fits>
+
+**Steps:**
+<Every intermediate number. One idea per line. Units on every result.>
+
+**Answer:** **<result>**, <what it means economically>
+**Check:** <second route, sign/size sanity check, or "matches the seminar's answer">
+> [!question]- Explain it to yourself: <why this step / why this method and not X?>
+> <one-line answer>
+
+> [!warning] Common mistake
+> <the typical error>
+
+<Only if the budget forces it:>
+| Exercise | Type | Final answer | Solved like |
+|---|---|---|---|
+| 5 | NPV with unequal cash flows | 112.40 | Ex. 1 |
+
+## Variante de exersat · Variants to try
+<3-4 variants, hints and answers in collapsed callouts.>
+- **V1 (completion):** a solved exercise with new numbers where the first steps are
+  given and the student finishes the rest (faded worked example).
+- **V2 (spot the mistake):** a short 3-5 line worked solution containing ONE intentional
+  realistic error (from the chapter's common mistakes). Ask the student to: (1) pinpoint
+  the wrong step, (2) explain why it is invalid, and (3) compute the correct answer
+  (all three in the collapsed `> [!success]- Answer` callout).
+- **V3:** the seminar's types with new numbers or a twist, no steps given.
+- **V4 (mixed):** if an earlier chapter exists, a problem that also needs one of its
+  methods, not labelled with which (interleaving).
+
+## Exerciții de formule · Formula drills
+<One line per formula used, e.g. "State F-C03-01 and say when it does not apply." The
+full drills live in the app.>
+
+## Autoevaluare · Self-check
+<3 quick questions, one of them "which method would you use for …, and why?". Answers
+collapsed.>
