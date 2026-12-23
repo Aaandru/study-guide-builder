@@ -1,5 +1,17 @@
 # Changes
 
+## 1.5: levels, a streak and a study pet
+- New "Levels" page: every chapter is a path of short levels (read, warm-up, practice, formulas, cards, explain it) with a
+  crown test at the end. Only the content the course has makes levels, and nothing you could open before is locked.
+- XP, a study level, a daily goal, three daily quests, a streak with streak freezes, and 12 badges. Answering the same
+  question again on the same day gives little or no XP, so clicking through doesn't pay.
+- A study pet: a hamster first; an owl, a cat, an axolotl and a dragon join at higher levels. Studying earns seeds for
+  food, hats and room things. The pet never gets sick or leaves when you are away.
+- Progress made before this version counts: days, XP and streak are worked out from the saved answers.
+- Switch it all off in Settings → "Levels, streak and pet". Studying and scores are the same with or without it.
+- New app icon. Rebuild `Study Hub.exe` once (`guide.py desktop-build`) to get it.
+- Fixed: Study Hub.exe did not load its saved settings when it started.
+
 ## 1.4.3: the AI checks every Feynman point
 - With an AI key, "Check my explanation" marks each key point covered, partly or missing, with a comment, and lists
   wrong statements and one next step. The app works out the score from those marks.

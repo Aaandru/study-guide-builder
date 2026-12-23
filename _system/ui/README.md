@@ -21,6 +21,9 @@ need plain HTML with the class names already in use:
 - `<div data-widget="readiness|tests|orb" data-props='{...}'>` for the donut, the test bars and the orb
 - `toast(msg)` for messages, `commandList()` in `app.js` for the Ctrl+K menu
 
+Levels, XP, quests, badges and the pet are not part of this build. They are plain `game.js` (rules and pages), `pets.js`
+(drawings) and `game.css` in `_system/app/`, and use none of the libraries above.
+
 ## Rebuild after changing `src/`
 
     cd _system/ui

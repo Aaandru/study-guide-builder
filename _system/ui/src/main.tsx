@@ -143,7 +143,7 @@ function beam(node: HTMLElement, size: "line" | "pulse-inner", radius: number, c
 }
 
 /* ---------- find and dress ---------- */
-const TOGGLES = "#a-weak, #cover-opts, #set-sounds, .tech, .tr-sure, #ar-sure";
+const TOGGLES = "#a-weak, #cover-opts, #set-sounds, #set-game, .tech, .tr-sure, .ls-sure, #ar-sure";
 const SLIDERS: Record<string, string> = { "a-count": "", "a-mins": " min", npd: "", ret: "" };
 const fresh = <T extends HTMLElement>(sel: string) =>
   [...document.querySelectorAll<T>(sel)].filter((n) => !n.dataset.ui && (n.dataset.ui = "1"));

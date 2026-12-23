@@ -2899,7 +2899,7 @@ def copy_app_shell(dest: Path) -> None:
     """The page, its engine and the interface components. ui.js / ui.css hold the Bencho, Libraries.dev
     and shadcn/ui components prebuilt from _system/ui, so exporting needs no Node and no network."""
     shutil.copy2(SYSTEM_DIR / "app" / "index.html", dest / "index.html")
-    for name in ("app.css", "ui.css", "ui.js", "app.js"):
+    for name in ("app.css", "ui.css", "game.css", "ui.js", "pets.js", "game.js", "app.js"):
         shutil.copy2(SYSTEM_DIR / "app" / name, dest / "assets" / name)
 
 

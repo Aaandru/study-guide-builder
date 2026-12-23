@@ -56,11 +56,14 @@ _system/analogy-guide.md
 _system/app-content-guide.md
 _system/app/app.css
 _system/app/app.js
+_system/app/game.css
+_system/app/game.js
 _system/app/index.html
+_system/app/pets.js
 _system/app/ui.css
 _system/app/ui.js
 _system/desktop/app_host.py
-_system/desktop/app_icon.ico  sha256:d40f6fd5a8799fcaf0497bad55ac7accd467653f34cdde3dfa60a0a31ccbf3d1
+_system/desktop/app_icon.ico  sha256:07e6b97f2f41aab8f4275d00b0c370a6e5f9c5693bfcb4b6cfcaf4a710e32a65
 _system/desktop/make_icon.py
 _system/example/Corporate Finance (sample)/_guide/analogies/C01.json
 _system/example/Corporate Finance (sample)/_guide/analogies/C02.json
@@ -149,11 +152,12 @@ _system/vendor/katex/katex.min.css
 _system/vendor/katex/katex.min.js
 _system/vendor/marked/LICENSE.md
 _system/vendor/marked/marked.min.js
-docs/images/app.png  sha256:0b1194c12c95d66596bc55373b5a10ac2005e9f1356b16aae8cfedd403d9fc44
-docs/images/chapters.png  sha256:a61dc9dd14485fd576b37a3d53bab17679f0cc553d86a376ab172d5d7d72876b
-docs/images/cover.png  sha256:16fff33e38e4825e13181fc1bd83cb710ff4b7791bf7df0b93909562392672f8
-docs/images/flashcards.png  sha256:d47efe3bdf6f17efc91386fb2511ccfc9c7b01829d8b73a5d3c7acde39b87619
-docs/images/formulas.png  sha256:5813bd9ca2d8021ea5280762a30452f43baf8ee15f447a1ef3d2577fb0cbafae
-docs/images/pdf.png  sha256:88ba32194156e52133903a9559aaa6c8dfe213cf2eba12d5a8e8fa82126172b4
-docs/images/test.png  sha256:86bc51cc386986747b88b703cd97c1e52861fc7e65601c8de09db2746bf248d1
+docs/images/app.png  sha256:7b4c7aa9864ea41cd51bec8e87e84719b4b13357291b7385d22f44fdadc5ad0e
+docs/images/chapters.png  sha256:55ecccabd5426ac446eb73e64af90d8dc4af429ad1a46b4bd4c199409401a0b2
+docs/images/cover.png  sha256:354593003d59b3ccd3ed0c71e32527ec47667a54804be30aa32e3d932677632a
+docs/images/flashcards.png  sha256:a8bae2bbe26792b7acd1826ca06c4f5c2153660738c908df058633cdb28a56a8
+docs/images/formulas.png  sha256:c51461cb87d474513062aabcc5f953453437eda54b18f950fa95650fa0537163
+docs/images/levels.png  sha256:62826a9e1ceb30f286390d0e42288087d8bbddd21e7f86fd930b626a29ee0cc5
+docs/images/pdf.png  sha256:d38e4569758b7406f134f0116671501f3015f0fff85c0e304b402cb91d2b3fd6
+docs/images/test.png  sha256:7058d0ec5acfe24d7acd1cb7edc64b121218c6b3fbc0249694a0222e729964df
 planner/exams.example.json

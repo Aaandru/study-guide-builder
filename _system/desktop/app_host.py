@@ -50,7 +50,8 @@ def now_iso() -> str:
 # Keep in step with mergeEntry and applyChanges in _system/app/app.js.
 
 LISTS = {"log": 3000, "exams": 0, "testHistory": 30}      # how many entries are kept (0 = all)
-COUNTERS = ("seen", "correct", "sureWrong", "attempts", "s", "f")
+COUNTERS = ("seen", "correct", "sureWrong", "attempts", "s", "f",
+            "xp", "n", "right", "cards", "talks", "tests", "levels", "perfect")
 
 
 def _num(x) -> float:

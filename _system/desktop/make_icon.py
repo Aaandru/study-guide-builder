@@ -1,73 +1,74 @@
-"""Generate a crisp multi-resolution Windows .ico for Study Hub."""
+"""Draw the app icon (a page with a yellow tick, inside a ring of progress marks) as a multi-resolution Windows .ico.
+
+The same picture is the favicon and the logo in _system/app/index.html. Below 64 pixels the ring would be mush, so the
+small sizes leave it out and show the page larger.
+"""
+import math
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
+
+BLUE, NAVY, GOLD = (34, 48, 224), (20, 25, 122), (255, 216, 74)
+BACK_PAGE, FOLD, LINES, FAINT = (143, 155, 255), (185, 193, 255), (198, 204, 245), (100, 110, 233)
+SIZES = (16, 24, 32, 48, 64, 128, 256)
+
+
+def draw_icon(size: int) -> Image.Image:
+    big = size * (8 if size <= 64 else 4)       # drawn larger, then reduced, for smooth edges
+    k = big / 1080                              # the picture is designed on 1080 x 1080, with (0, 0) in the middle
+    img = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([0, 0, big - 1, big - 1], radius=240 * k, fill=BLUE)
+    ring = size >= 64
+    zoom = 1.0 if ring else 1.5
+
+    def at(x, y, turn=0.0, dx=0.0, dy=0.0):
+        a = math.radians(turn)
+        x, y = x * math.cos(a) - y * math.sin(a) + dx, x * math.sin(a) + y * math.cos(a) + dy
+        return ((x * zoom - 10) * k + big / 2, (y * zoom - 14) * k + big / 2)
+
+    def stroke(points, width, fill, *where):
+        pts = [at(x, y, *where) for x, y in points]
+        r = width * zoom * k / 2
+        d.line(pts, fill=fill, width=max(1, round(2 * r)))
+        for x, y in pts:
+            d.ellipse([x - r, y - r, x + r, y + r], fill=fill)
+
+    def corner(cx, cy, start):                  # a quarter circle of radius 34
+        return [(cx + 34 * math.cos(math.radians(start + i * 9)), cy + 34 * math.sin(math.radians(start + i * 9))) for i in range(11)]
+
+    def page(fill, *where):
+        outline = corner(-136, -225, 180) + [(78, -259), (190, -147)] + corner(156, 225, 0) + corner(-136, 225, 90)
+        d.polygon([at(x, y, *where) for x, y in outline], fill=fill)
+
+    if ring:
+        for i in range(28):
+            a = math.radians((i + 0.5) * 360 / 28)
+            x, y, r = math.sin(a), -math.cos(a), 13 * k
+            ends = [(big / 2 + x * q * k, big / 2 + y * q * k) for q in (423, 471)]
+            colour = (255, 255, 255) if i < 21 else FAINT
+            d.line(ends, fill=colour, width=round(2 * r))
+            for ex, ey in ends:
+                d.ellipse([ex - r, ey - r, ex + r, ey + r], fill=colour)
+
+    back, front = (-13, -38, 6), (4, -13, -3)
+    page(BACK_PAGE, *back)
+    page((255, 255, 255), *front)
+    d.polygon([at(x, y, *front) for x, y in [(78, -259), (190, -147), (112, -147)] + corner(112, -181, 90)], fill=FOLD)
+    stroke([(-88, -148), (4, -148)], 48, NAVY, *front)
+    if size >= 32:
+        stroke([(-94, -58), (114, -58)], 34, LINES, *front)
+        stroke([(-94, 14), (60, 14)], 34, LINES, *front)
+    for r, colour in ((150, BLUE), (124, GOLD)):
+        x, y = at(142, 158)
+        d.ellipse([x - r * zoom * k, y - r * zoom * k, x + r * zoom * k, y + r * zoom * k], fill=colour)
+    stroke([(86, 162), (126, 202), (200, 118)], 38 if ring else 44, NAVY)
+    return img.resize((size, size), Image.LANCZOS)
 
 
 def make_icon(out_path: Path) -> Path:
-    size = 512
-    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-
-    # Rounded square base with diagonal navy-to-teal gradient
-    mask = Image.new("L", (size, size), 0)
-    mdraw = ImageDraw.Draw(mask)
-    pad = 24
-    mdraw.rounded_rectangle([pad, pad, size - pad, size - pad], radius=108, fill=255)
-
-    grad = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    gpx = grad.load()
-    c1 = (15, 23, 42)     # #0f172a deep navy
-    c2 = (15, 118, 110)   # #0f766e teal
-    for y in range(size):
-        for x in range(size):
-            t = min(1.0, max(0.0, (x * 0.45 + y * 0.55) / size))
-            r = int(c1[0] + (c2[0] - c1[0]) * t)
-            g = int(c1[1] + (c2[1] - c1[1]) * t)
-            b = int(c1[2] + (c2[2] - c1[2]) * t)
-            gpx[x, y] = (r, g, b, 255)
-
-    img.paste(grad, (0, 0), mask)
-
-    # Subtle inner border highlight
-    draw.rounded_rectangle(
-        [pad + 10, pad + 10, size - pad - 10, size - pad - 10],
-        radius=98,
-        outline=(255, 255, 255, 55),
-        width=6,
-    )
-
-    # Accent teal-mint underline bar
-    bar_y = 374
-    draw.rounded_rectangle([144, bar_y, size - 144, bar_y + 18], radius=9, fill=(45, 212, 191, 240))
-
-    # Crisp geometric "SG" monogram
-    font = None
-    for candidate in (
-        r"C:\Windows\Fonts\segoeuib.ttf",
-        r"C:\Windows\Fonts\arialbd.ttf",
-        r"C:\Windows\Fonts\calibrib.ttf",
-    ):
-        p = Path(candidate)
-        if p.exists():
-            try:
-                font = ImageFont.truetype(str(p), 218)
-                break
-            except Exception:
-                pass
-    if font is None:
-        font = ImageFont.load_default()
-
-    text = "SG"
-    bbox = draw.textbbox((0, 0), text, font=font)
-    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-    tx = (size - tw) / 2 - bbox[0]
-    ty = 232 - th / 2 - bbox[1]
-    draw.text((tx, ty + 4), text, font=font, fill=(0, 0, 0, 90))
-    draw.text((tx, ty), text, font=font, fill=(248, 250, 252, 255))
-
+    pictures = [draw_icon(s) for s in SIZES]
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    sizes = [(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
-    img.save(out_path, format="ICO", sizes=sizes)
+    pictures[-1].save(out_path, format="ICO", sizes=[(s, s) for s in SIZES], append_images=pictures[:-1])
     return out_path
 
 

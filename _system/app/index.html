@@ -4,9 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Study Guides</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-540 -540 1080 1080'%3E%3Crect x='-540' y='-540' width='1080' height='1080' rx='240' fill='%232230e0'/%3E%3Cg transform='translate(-10 -14) scale(1.55)'%3E%3Cg transform='translate(-13 -3)'%3E%3Cg transform='rotate(-13) translate(-28 4)'%3E%3Cpath d='M-170 -225a34 34 0 0 1 34 -34H78L190 -147V225a34 34 0 0 1 -34 34H-136a34 34 0 0 1 -34 -34Z' fill='%238f9bff'/%3E%3C/g%3E%3Cg transform='rotate(4)'%3E%3Cpath d='M-170 -225a34 34 0 0 1 34 -34H78L190 -147V225a34 34 0 0 1 -34 34H-136a34 34 0 0 1 -34 -34Z' fill='%23fff'/%3E%3Cpath d='M78 -259L190 -147H112a34 34 0 0 1 -34 -34Z' fill='%23b9c1ff'/%3E%3Crect x='-112' y='-172' width='140' height='48' rx='24' fill='%2314197a'/%3E%3Cpath d='M-94 -58H114M-94 14H40' stroke='%23c6ccf5' stroke-width='36' stroke-linecap='round'/%3E%3C/g%3E%3C/g%3E%3Cg transform='translate(142 158)'%3E%3Ccircle r='150' fill='%232230e0'/%3E%3Ccircle r='124' fill='%23ffd84a'/%3E%3Cpath d='M-56 4L-16 44L58 -40' fill='none' stroke='%2314197a' stroke-width='38' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E">
   <link rel="stylesheet" href="assets/katex/katex.min.css">
   <link rel="stylesheet" href="assets/app.css">
   <link rel="stylesheet" href="assets/ui.css">
+  <link rel="stylesheet" href="assets/game.css">
   <script src="assets/katex/katex.min.js"></script>
   <script src="assets/marked/marked.min.js"></script>
   <script src="assets/mdrender.js"></script>
@@ -19,12 +21,13 @@
     <div class="app-bar-row">
       <div class="course-area" id="course-area">
         <a class="course-home" href="#home">
-          <span class="course-initials" id="brand-mark" aria-hidden="true">SG</span>
+          <span class="g-logo" aria-hidden="true"><svg viewBox="-540 -540 1080 1080" width="100%" height="100%"><rect x="-540" y="-540" width="1080" height="1080" rx="240" fill="#2230e0"/><g transform="translate(-10 -14) scale(1.5)"><g transform="translate(-13 -3)"><g transform="rotate(-13) translate(-28 4)"><path d="M-170 -225a34 34 0 0 1 34 -34H78L190 -147V225a34 34 0 0 1 -34 34H-136a34 34 0 0 1 -34 -34Z" fill="#8f9bff"/></g><g transform="rotate(4)"><path d="M-170 -225a34 34 0 0 1 34 -34H78L190 -147V225a34 34 0 0 1 -34 34H-136a34 34 0 0 1 -34 -34Z" fill="#fff"/><path d="M78 -259L190 -147H112a34 34 0 0 1 -34 -34Z" fill="#b9c1ff"/><rect x="-112" y="-172" width="140" height="48" rx="24" fill="#14197a"/><path d="M-94 -58H114M-94 14H40" stroke="#c6ccf5" stroke-width="36" stroke-linecap="round"/></g></g><g transform="translate(142 158)"><circle r="150" fill="#2230e0"/><circle r="124" fill="#ffd84a"/><path d="M-56 4L-16 44L58 -40" fill="none" stroke="#14197a" stroke-width="38" stroke-linecap="round" stroke-linejoin="round"/></g></g></svg></span>
           <span class="course-label" id="course-name">Course</span>
         </a>
       </div>
       <nav class="app-pages" id="nav" aria-label="Pages">
         <a class="nav-link" data-view="home" href="#home">Dashboard</a>
+        <a class="nav-link" data-view="path" href="#path">Levels</a>
         <a class="nav-link" data-view="track" href="#track">Study Track</a>
         <a class="nav-link" data-view="test" href="#test">Timed Tests</a>
         <a class="nav-link" data-view="recall" href="#recall">Active Recall</a>
@@ -48,6 +51,8 @@
   </footer>
   <div class="plain-toast" id="toast" role="status" hidden></div>
   <script src="assets/ui.js"></script>
+  <script src="assets/pets.js"></script>
+  <script src="assets/game.js"></script>
   <script src="assets/app.js"></script>
 </body>
 </html>

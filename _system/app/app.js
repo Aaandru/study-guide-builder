@@ -24,6 +24,10 @@
     chunks: "Break it into parts",
     example: "Tiny worked example"
   };
+  // Before the settings are read: in the desktop app they come from its database.
+  var DESKTOP = (window.DESKTOP_BOOT && window.DESKTOP_BOOT.desktop) ? window.DESKTOP_BOOT : null;
+  var OLD_HOST = !!DESKTOP && !DESKTOP.revs;   // a Study Hub.exe from before the merging: it saves whole states only
+  var _dirtyCourses = {}, _saveTimers = {}, _settingsTimer = null, _settingsToSend = {}, _themeToSend = null;
   var _setSaved = {};
   var SET = loadSettings();
   noteSettings();
@@ -39,9 +43,6 @@
   };
 
   // ---------- desktop SQLite bridge ----------
-  var DESKTOP = (window.DESKTOP_BOOT && window.DESKTOP_BOOT.desktop) ? window.DESKTOP_BOOT : null;
-  var OLD_HOST = !!DESKTOP && !DESKTOP.revs;   // a Study Hub.exe from before the merging: it saves whole states only
-  var _dirtyCourses = {}, _saveTimers = {}, _settingsTimer = null, _settingsToSend = {}, _themeToSend = null;
 
   function desktopPost(path, payload, keepalive) {
     if (!DESKTOP) return Promise.resolve({ ok: false });
@@ -85,7 +86,7 @@
   }
   // Adds one entry's change to the saved entry: counters add up, and for the rest the newer answer wins.
   // Keep in step with apply_changes in _system/desktop/app_host.py.
-  var COUNTERS = ["seen", "correct", "sureWrong", "attempts", "s", "f"];
+  var COUNTERS = ["seen", "correct", "sureWrong", "attempts", "s", "f", "xp", "n", "right", "cards", "talks", "tests", "levels", "perfect"];
   function mergeEntry(k, was, mine, now) {
     if (now === undefined || now === null || same(was, now) || same(mine, now)) return mine;
     if (Array.isArray(mine) && Array.isArray(now)) {
@@ -231,6 +232,7 @@
       cards: {}, mcq: {}, feynman: {}, formulas: {}, aiAids: {}, exams: [],
       newToday: { day: "", n: 0 }, log: [],
       completedUnits: {}, mastered: {}, testHistory: [],
+      days: {}, path: {}, awards: {},   // XP per day, finished levels, things given once (game.js)
       examTarget: { date: "", label: "" }
     };
   }
@@ -252,13 +254,16 @@
       var f = out.formulas[id];
       if (!isObj(f.aidStats) || !isObj(f.recall)) out.formulas[id] = { lastAid: f.lastAid || null, aidStats: isObj(f.aidStats) ? f.aidStats : {}, recall: isObj(f.recall) ? f.recall : { s: 0, f: 0 } };
     });
+    if (!isObj(s.days)) out.days = window.StudyGame.daysFromLog(out.log);   // progress from before there was XP
     return out;
   }
   function storeKey(course) { return "studyapp:v1:" + course; }
   function loadState(course) {
     if (DESKTOP && DESKTOP.states && isObj(DESKTOP.states[course])) {
       if (!(course in SAVED)) SAVED[course] = JSON.stringify(DESKTOP.states[course]);
+      var hadDays = isObj(DESKTOP.states[course].days);
       DESKTOP.states[course] = clean(DESKTOP.states[course]);
+      if (!hadDays) queueDesktopSave(course, DESKTOP.states[course], null);
       return DESKTOP.states[course];
     }
     var raw = null, s = null;
@@ -306,7 +311,7 @@
   // Replaces a course's progress on purpose (import, reset, undo). The previous progress is kept for "Restore".
   function replaceState(course, state) {
     var s = clean(state);
-    delete s.settings; delete s.course; delete s.exported;
+    delete s.settings; delete s.course; delete s.exported; delete s.pet;
     if (DESKTOP) {
       clearTimeout(_saveTimers[course]); delete _dirtyCourses[course]; _events[course] = [];
       DESKTOP.states[course] = s; SAVED[course] = JSON.stringify(s);
@@ -333,6 +338,7 @@
     S.log.push(ev);
     if (S.log.length > 3000) S.log = S.log.slice(-3000);
     _lastEvent = ev;
+    GAME.onEvent(ev);
   }
 
   // ---------- helpers ----------
@@ -406,12 +412,6 @@
     var c = Math.max(0, Math.ceil(totalSeconds));
     var h = Math.floor(c / 3600), m = Math.floor((c % 3600) / 60), s = c % 60;
     return (h > 0 ? String(h).padStart(2, "0") + ":" : "") + String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
-  }
-  function courseMonogram(name) {
-    var clean = String(name || "SG").replace(/[^A-Za-z0-9\s]/g, " ").trim();
-    var parts = clean.split(/\s+/).filter(Boolean);
-    if (parts.length >= 2) return (parts[0][0] + parts[1][0] + (parts[2] ? parts[2][0] : "")).toUpperCase().slice(0, 3);
-    return clean.slice(0, 3).toUpperCase() || "SG";
   }
   function items(kind) { return D.items.filter(function (q) { return q.kind === kind; }); }
   function formula(id) { return D.formulas.filter(function (f) { return f.id === id; })[0]; }
@@ -897,13 +897,12 @@
   }
 
   function updateHeaderPills() {
-    var mark = document.getElementById("brand-mark");
+    GAME.header();
     var rEl = document.getElementById("nav-readiness-value");
     var cEl = document.getElementById("nav-countdown-value");
     var cPill = document.getElementById("nav-countdown-pill");
     var fInfo = document.getElementById("footer-info");
     if (ALL && HUB) {
-      if (mark) mark.textContent = "HUB";
       if (rEl) rEl.textContent = COURSES.length + " courses";
       var keep = CI, nearest = null;
       COURSES.forEach(function (_, i) {
@@ -918,7 +917,6 @@
       return;
     }
     var m = computeMetrics();
-    if (mark) mark.textContent = courseMonogram(D.course);
     if (rEl) rEl.textContent = m.readiness.toFixed(1) + " / 100";
     if (cEl && cPill) {
       cPill.classList.remove("is-warning", "is-danger");
@@ -1080,7 +1078,7 @@
       '<p class="page-subtitle">' + D.units.length + " chapters · " + D.formulas.length + " formulas · " + unitPracticeItems().length + " practice items · " + items("feynman").length + " Feynman topics" +
       (DESKTOP ? ' · <span class="desktop-badge">SQLite Desktop</span>' : "") + '</p></div>' +
       '<div class="header-actions-wrap">' + desktopBtns + '<button id="dash-track" class="btn">Open Study Track</button><button id="dash-test" class="btn btn-primary">Launch Timed Test</button></div></div>' +
-      '<div id="dash-upload-banner"></div>' + unfinishedHtml() +
+      '<div id="dash-upload-banner"></div>' + unfinishedHtml() + GAME.homeCard() +
 
       '<section class="kpi-strip">' +
         kpiCard("Readiness Score", m.readiness.toFixed(1) + ' <span style="font-size:0.85rem;font-weight:600;color:var(--text-muted)">/ 100</span>', "30% Chapters · 45% Mastery · 25% Tests") +
@@ -1123,7 +1121,7 @@
         '<div class="card"><h2 class="card-title" style="margin-top:0">Recent Timed Test Trend</h2>' + buildTrendSvgHtml(m.recentTests) + "</div>" +
       "</div></div>");
 
-    wireUnfinished();
+    wireUnfinished(); GAME.wireHome(views.home);
     on("#dash-track", "click", function () { location.hash = "#track"; });
     on("#dash-test", "click", function () { if (ARENA.phase !== "running") ARENA.phase = "lobby"; location.hash = "#test"; });
     on("#dash-open-pdf", "click", function () {
@@ -1266,6 +1264,7 @@
     on("#tr-complete", "click", function () {
       S.completedUnits = S.completedUnits || {};
       S.completedUnits[unit.id] = !S.completedUnits[unit.id];
+      if (S.completedUnits[unit.id]) GAME.onRead(unit.id);
       save(); updateHeaderPills(); toast(S.completedUnits[unit.id] ? "Chapter marked complete" : "Chapter marked incomplete");
       redrawInPlace("#tr-complete", views.track);
     });
@@ -1291,13 +1290,7 @@
         document.getElementById("tr-fb-" + qid).innerHTML = TRACK_STATE.results[qid];
         return toast("You have already seen this solution, so this try is not counted. Come back to it tomorrow.");
       }
-      var st = S.mcq[qid] || { seen: 0, correct: 0 };
-      st.seen++; if (right) st.correct++; st.last = Date.now(); st.lastOk = right; st.lastAnswer = ans; st.lastSure = sure;
-      if (sure && !right) st.sureWrong = (st.sureWrong || 0) + 1;
-      S.mcq[qid] = st;
-      S.mastered[qid] = { ok: right, attempts: ((S.mastered[qid] || {}).attempts || 0) + 1, last: Date.now() };
-      logEvent("mcq", qid, right, sure ? { sure: true } : null);
-      save(); updateHeaderPills();
+      countMcq(q, ans, right, sure);
       TRACK_STATE.results[qid] = renderMcqFeedback(q, ans, right, sure);
       document.getElementById("tr-fb-" + qid).innerHTML = TRACK_STATE.results[qid];
       toast(right ? "Correct! Mastery updated." : "Review the worked solution below.");
@@ -1341,6 +1334,15 @@
     });
   };
 
+  function countMcq(q, ans, right, sure) {
+    var st = S.mcq[q.id] || { seen: 0, correct: 0 };
+    st.seen++; if (right) st.correct++; st.last = Date.now(); st.lastOk = right; st.lastAnswer = ans; st.lastSure = sure;
+    if (sure && !right) st.sureWrong = (st.sureWrong || 0) + 1;
+    S.mcq[q.id] = st;
+    S.mastered[q.id] = { ok: right, attempts: ((S.mastered[q.id] || {}).attempts || 0) + 1, last: Date.now() };
+    logEvent("mcq", q.id, right, sure ? { sure: true } : null);
+    save(); updateHeaderPills();
+  }
   function countDrill(q, ok) {
     S.mastered[q.id] = { ok: ok, attempts: ((S.mastered[q.id] || {}).attempts || 0) + 1, last: Date.now() };
     if (q.formula_id) creditAid(q.formula_id, ok);
@@ -1516,6 +1518,7 @@
       save();
     });
     use(keep);
+    if (!s.isRelearn) { GAME.onTest(answered(s), s.questions.length, ok); save(); }
 
     var accPct = pct(ok, s.questions.length);
     var speedQpm = Math.round((s.questions.length / (elapsedSec / 60)) * 100) / 100;
@@ -2232,6 +2235,7 @@
       '<label>Target retention <input type="number" id="ret" min="0.75" max="0.97" step="0.01" value="' + (SET.retention || 0.9) + '" style="width:90px"></label></div></div>' +
       '<div class="card"><h3>Memory Techniques I Like</h3><p class="field-hint">Shown first initially; later ranked automatically by your real recall performance.</p>' +
       Object.keys(TECHNIQUES).map(function (k) { return '<label class="check"><input type="checkbox" class="tech" value="' + k + '"' + ((SET.liked || []).indexOf(k) >= 0 ? " checked" : "") + "> " + TECHNIQUES[k] + "</label>"; }).join("") + "</div>" +
+      GAME.settingsCard() +
       '<div class="card"><h3>Interface Sounds</h3><label class="check"><input type="checkbox" id="set-sounds"' + (SET.sounds ? " checked" : "") + "> Play a short sound for answers and finished tests</label></div>" +
       '<div class="card"><h3>Progress Backup</h3><p class="field-hint">' + (HUB && ALL ? "Exports every course in one file." : "Exports " + esc(D.course) + ".") + ' Drop in <code>_guide/progress/</code> and run <code>/study-review</code> for a targeted review.</p><div class="row">' +
       '<button id="export">Export progress</button><label class="btn">Import <input type="file" id="import" accept=".json" hidden></label>'+ (!(HUB && ALL) && hasBackup(D.course) ? '<button id="restore">Undo last import or reset (' + esc(hasBackup(D.course)) + ")</button>" : "") + '<span class="spacer"></span><button class="bad" id="reset">Reset progress (' + esc(HUB && ALL ? "all courses" : D.course) + ")</button></div></div>" +
@@ -2248,15 +2252,16 @@
     on("#testkey", "click", function () { readAI(); ai("Reply OK.", [{ role: "user", text: "ping" }]).then(function () { toast("AI connection works"); }, function (e) { toast("AI error: " + e.message); }); });
     on("#npd", "change", function (e) { var v = parseInt(e.target.value, 10); SET.newPerDay = isNaN(v) ? 20 : Math.max(0, v); saveSettings(); });
     on("#set-sounds", "change", function (e) { SET.sounds = !!e.target.checked; saveSettings(); if (window.StudyUI) window.StudyUI.setSounds(SET.sounds); });
+    GAME.wireSettings();
     on("#ret", "change", function (e) { SET.retention = clamp(+e.target.value || 0.9, 0.75, 0.97); saveSettings(); });
     on(".tech", "change", function () { SET.liked = Array.prototype.slice.call($view.querySelectorAll(".tech:checked")).map(function (c) { return c.value; }); saveSettings(); });
     on("#export", "click", function () {
       var data, name;
       if (HUB && ALL) {
-        var keep = CI; data = { hub: true, exported: new Date().toISOString(), courses: {} };
+        var keep = CI; data = { hub: true, exported: new Date().toISOString(), pet: GAME.pet(), courses: {} };
         COURSES.forEach(function (c, i) { use(i); data.courses[c.course] = S; });
         use(keep); name = "progress - all courses.json";
-      } else { data = Object.assign({ course: D.course, exported: new Date().toISOString() }, S); name = "progress - " + D.course + ".json"; }
+      } else { data = Object.assign({ course: D.course, exported: new Date().toISOString(), pet: GAME.pet() }, S); name = "progress - " + D.course + ".json"; }
       var a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" })); a.download = name; a.click();
       toast("Exported " + name);
     });
@@ -2288,6 +2293,7 @@
           return j[0] + "\n  now: " + now + "\n  file: " + progressSummary(clean(j[1]));
         }).join("\n");
         if (!confirm("Replace the progress saved here with this file?\n\n" + text + "\n\nYou can undo this in Settings.")) return;
+        GAME.takePet(s.pet);
         Promise.all(jobs.map(function (j) { return replaceState(j[0], j[1]); })).then(function () {
           use(CI); updateHeaderPills(); views.settings(); toast("Progress imported");
         });
@@ -2354,7 +2360,7 @@
     h('<div class="dashboard-grid">' +
       '<div class="page-header"><div><h1 class="page-title">Study Hub</h1><p class="page-subtitle">' + COURSES.length + " built course(s) · one practice app &amp; interleaved daily review" + (DESKTOP ? ' · <span class="desktop-badge">SQLite Desktop</span>' : "") + "</p></div>" +
       (DESKTOP ? '<div class="header-actions-wrap"><button class="btn btn-primary" id="hub-new-course">+ New Course &amp; Upload Materials</button></div>' : "") + "</div>" +
-      '<div id="hub-upload-banner"></div>' +
+      '<div id="hub-upload-banner"></div>' + GAME.homeCard() +
       '<section class="kpi-strip">' +
         kpiCard("Avg Readiness", avgReady.toFixed(1) + " / 100", "Across " + COURSES.length + " courses") +
         kpiCard("Cards Due Today", String(dueAll), "Interleaved FSRS-6 queue") +
@@ -2371,6 +2377,7 @@
           '</td><td class="row"><button class="btn-sm btn-primary open-course" data-i="' + r.i + '">Open</button>' +
           (DESKTOP && meta && meta.has_pdf ? '<button class="btn-sm hub-pdf" data-course="' + esc(r.course) + '">PDF</button>' : "") + "</td></tr>";
       }).join("") + "</tbody></table></div></div>" + unbuiltHtml + "</div>");
+    GAME.wireHome(hubHome);
     on("#mix-recall", "click", function () { location.hash = "#recall"; });
     on("#mix-test", "click", mixedTest);
     on(".open-course", "click", function (e) { selectCourse(+e.currentTarget.getAttribute("data-i")); location.hash = "#home"; route(); });
@@ -2456,8 +2463,8 @@
   // What the Ctrl+K menu lists. Every entry only does what a link or button in the page already does.
   function commandList() {
     function go(hash) { return function () { if (location.hash === hash) route(); else location.hash = hash; }; }
-    var list = [["home", "Dashboard"], ["track", "Study Track"], ["test", "Timed Tests"], ["recall", "Active Recall"],
-      ["feynman", "Feynman"], ["formulas", "Formulas"], ["settings", "Settings"]].map(function (p) {
+    var list = [["home", "Dashboard"], ["path", "Levels"], ["track", "Study Track"], ["test", "Timed Tests"], ["recall", "Active Recall"],
+      ["feynman", "Feynman"], ["formulas", "Formulas"], ["pet", "Your pet"], ["settings", "Settings"]].filter(function (p) { return SET.game !== false || (p[0] !== "path" && p[0] !== "pet"); }).map(function (p) {
       return { id: "go-" + p[0], label: p[1], group: "Pages", action: go("#" + p[0]) };
     });
     if (HUB) list.push({ id: "courses", label: "Switch course", crumb: "Courses", group: "Jump to", children: [{ course: "All courses" }].concat(COURSES).map(function (c, i) {
@@ -2474,7 +2481,7 @@
     list.push({ id: "theme", label: "Switch light or dark theme", group: "Appearance", keywords: ["dark mode", "light mode"], action: function () { document.getElementById("theme-toggle-btn").click(); } });
     return list;
   }
-  var NEEDS_COURSE = { track: 1, feynman: 1, formulas: 1, formula: 1, exam: 1 };
+  var NEEDS_COURSE = { path: 1, lesson: 1, track: 1, feynman: 1, formulas: 1, formula: 1, exam: 1 };
   function route() {
     stopTimer();
     KEY_HANDLER = null;
@@ -2482,7 +2489,7 @@
     var parts = hash.split("/"), name = parts[0], arg = parts.slice(1).join("/");
     try { arg = decodeURIComponent(arg); } catch (e) {}
     document.querySelectorAll("#nav a").forEach(function (a) {
-      var active = a.getAttribute("data-view") === (name === "formula" ? "formulas" : name === "exam" ? "test" : name);
+      var active = a.getAttribute("data-view") === (name === "formula" ? "formulas" : name === "exam" ? "test" : name === "lesson" ? "path" : name);
       a.classList.toggle("active", active);
       if (active) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     });
@@ -2491,6 +2498,23 @@
     if (ALL && NEEDS_COURSE[name]) return chooseCourse();
     (views[name] || views.home)(arg);
   }
+
+  // ---------- levels, streak and pet (assets/game.js) ----------
+  var GAME = window.StudyGame.start({
+    settings: function () { return SET; }, setSaved: setSaved, saveSettings: saveSettings, state: function () { return S; }, course: function () { return D; },
+    courses: COURSES, all: function () { return ALL; }, desktop: DESKTOP, save: save, today: today, daysTo: daysTo, examDate: getExamDate, isObj: isObj, parseJson: parseJson,
+    h: h, on: on, esc: esc, md: md, mdi: mdi, toast: toast, playSound: playSound, shuffle: shuffle, route: route, selectCourse: selectCourse, keys: function (fn) { KEY_HANDLER = fn; },
+    dueCards: dueCards, allCards: allCards, items: items, practice: unitPracticeItems, isMastered: isItemMastered, explain: feynmanSession, logEvent: logEvent, countMcq: countMcq, countDrill: countDrill,
+    varyDrill: varyDrill, drillText: drillText, drillInputs: drillInputs, parseAnswer: parseAnswer, isRight: isRight, mcqFeedback: renderMcqFeedback, drillFeedback: renderDrillFeedback,
+    // runs fn in the open course, or in each course when all are open
+    eachCourse: function (fn) { if (!ALL) return fn(CI); COURSES.forEach(function (_, i) { inCourse(i, function () { fn(i); }); }); },
+    lastCourse: function () {   // the course that was studied last
+      var best = 0, when = 0;
+      COURSES.forEach(function (_, i) { inCourse(i, function () { var e = S.log[S.log.length - 1]; if (e && e.t > when) { when = e.t; best = i; } }); });
+      return best;
+    }
+  });
+  Object.keys(GAME.views).forEach(function (k) { views[k] = GAME.views[k]; });
 
   startTheme();
   if (window.StudyUI) window.StudyUI.setSounds(!!SET.sounds);
@@ -2527,7 +2551,7 @@
       if (!(tag === "INPUT" && document.activeElement.type === "radio")) return;
     }
     if (e.ctrlKey || e.metaKey) return;
-    if (document.querySelector(".command-overlay")) return;
+    if (document.querySelector(".command-overlay, dialog[open]")) return;
     KEY_HANDLER(e);
   });
   window.addEventListener("storage", function (e) {

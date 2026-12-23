@@ -18,6 +18,7 @@ This workspace turns your lecture and seminar files into three things for each c
      and you get graded.
    - **Multiple-choice tests:** each question comes with an AI-written worked solution.
    - **Active recall:** flashcards scheduled with spaced repetition.
+   - **Levels and a pet:** a level path, a daily streak and a hamster that eats what you earn by studying.
    - **Formula memory:** each formula has several memory aids, and the app learns which
      kind works for you.
 3. **The chapters as Markdown** for Obsidian, which you can edit.
@@ -30,7 +31,11 @@ This workspace turns your lecture and seminar files into three things for each c
 
 **The practice app,** on a computer and at phone size, in light and dark.
 
-![The practice app's dashboard with a readiness score, and a solved question at phone size](docs/images/app.png)
+![The practice app's dashboard with a hamster, a streak and a readiness score, and a solved question at phone size](docs/images/app.png)
+
+**Levels and the study pet:** a path of short levels for every chapter, a daily streak, and a hamster to look after.
+
+![The level path of a chapter with a hamster next to the next level, and the pet page at phone size](docs/images/levels.png)
 
 | | |
 |---|---|
@@ -182,6 +187,9 @@ To rebuild the PDF and the app after you edit something, run `/study-export Fina
   step. You can also keep talking to the student, who argues back and slips in a
   misconception to see if you catch it. If the AI can't be reached, nothing is saved and
   you can tick the points yourself.
+- **Levels, streak and pet:** each chapter is a path of short levels with a crown test at the end. You get XP, daily
+  quests, a streak, badges, and a hamster to feed and dress; other pets join at higher levels. You can jump to any level,
+  and switch all of it off in Settings.
 - **Active recall:** flashcards, including one "write the formula" card per formula.
   Rate each card Again, Hard, Good or Easy. The **FSRS-6** scheduler (the algorithm Anki
   25.07+ uses, with same-day review tuning) picks the next review, and each button shows the gap it will set (for example
