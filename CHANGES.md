@@ -1,5 +1,13 @@
 # Changes
 
+## 1.4.3: the AI checks every Feynman point
+- With an AI key, "Check my explanation" marks each key point covered, partly or missing, with a comment, and lists
+  wrong statements and one next step. The app works out the score from those marks.
+- If the AI can't be reached or its reply can't be read, the reason is shown, nothing is saved (before: 0%), and you
+  can tick the points yourself.
+- New default models: `gemini-3.8-flash`, `gpt-6-luna`, `claude-haiku-5-5`. The old Gemini one is closed to new users
+  and the old OpenAI one stops on 14 January 2027. A model name you typed yourself is kept.
+
 ## 1.4.2: whole fractions and undo points that are always saved
 - The tops of displayed fractions are no longer slightly cut off in the PDF. Run export again to fix older guides.
 - A chapter gets its undo point even when Git has no name set. If one can't be saved, `finish` and `commit` say so.

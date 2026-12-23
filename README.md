@@ -177,8 +177,11 @@ To rebuild the PDF and the app after you edit something, run `/study-export Fina
   Tick "I'm sure" on answers you're confident about: confident errors are flagged first.
 - **Feynman:** an AI student asks a question, and you explain without notes. Without a
   key, you check your explanation against the key points and the student's typical
-  misconceptions. With a key (below), the student argues back, slips in a misconception
-  to see if you catch it, and grades you at the end.
+  misconceptions. With a key (below), the AI checks every key point for you (covered,
+  partly or missing, each with a comment), lists what you said wrong and gives one next
+  step. You can also keep talking to the student, who argues back and slips in a
+  misconception to see if you catch it. If the AI can't be reached, nothing is saved and
+  you can tick the points yourself.
 - **Active recall:** flashcards, including one "write the formula" card per formula.
   Rate each card Again, Hard, Good or Easy. The **FSRS-6** scheduler (the algorithm Anki
   25.07+ uses, with same-day review tuning) picks the next review, and each button shows the gap it will set (for example
@@ -204,7 +207,7 @@ app goes by what actually works for you.
 **Live AI (optional).** In Settings, choose a provider (Google Gemini, OpenAI or
 Anthropic Claude) and paste that provider's API key. The key is stored in your
 browser, or in `_hub/study_guides.db` if you use the desktop app, and is sent only to that provider. Don't share
-that file. Default models: `gemini-2.5-flash`, `gpt-4o-mini`, `claude-haiku-4-5`. Model
+that file. Default models: `gemini-3.8-flash`, `gpt-6-luna`, `claude-haiku-5-5`. Model
 names change, so edit the field if a call fails, and use the Test button to check.
 
 Progress is saved in the browser you use. Use Settings → Export progress to back it up,
