@@ -1,5 +1,13 @@
 # Changes
 
+## 1.7: every app is linked to the Study Hub
+- An open Study Hub window follows the other windows: what you answer in a course's app shows there within a few seconds.
+- A practice app opened in the browser (the one-file version) can send its progress to Study Hub. Press "Link to Study Hub"
+  there and "Allow" in Study Hub, once per browser. It covers all courses, works both ways, and brings the levels and the pet along.
+- With Study Hub closed, answers stay in the browser and are sent the next time both are open. Nothing is counted twice.
+- An import or a reset in a linked copy changes Study Hub too, so it needs Study Hub open. It can be undone in Settings.
+- The link works only on the same computer. Web sites can't use it, and an AI key is never sent over it.
+
 ## 1.6.2: pet purchases with two windows open
 - Two open windows no longer overwrite each other's pet purchases: both items are kept and every seed is charged once.
 - What the pet wears and how full it is still follow the window used last.

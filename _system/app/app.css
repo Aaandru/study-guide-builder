@@ -542,6 +542,7 @@ kbd {
   background: var(--tint);
 }
 .desktop-upload-banner { font-size: 14px; }
+.link-ask { position: fixed; right: 16px; bottom: 16px; z-index: 90; max-width: min(480px, calc(100vw - 32px)); box-shadow: 0 12px 40px rgb(0 0 0 / 0.3); }
 .exam-paper h2 { padding-top: 12px; border-top: 1px solid var(--border); }
 
 /* ===== Recall, Feynman and formulas ===== */

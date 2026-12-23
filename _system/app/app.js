@@ -206,6 +206,221 @@
     });
   }
 
+  // What other windows and linked browser copies saved comes in while this window is open, not only when it saves.
+  var _settingsSig = "", _syncStop = OLD_HOST;
+  function pullDesktop() {
+    if (!DESKTOP || _syncStop || pullDesktop.busy) return;
+    pullDesktop.busy = true;
+    desktopPost("/api/sync", { revs: DESKTOP.revs, settingsSig: _settingsSig }).then(function (res) {
+      pullDesktop.busy = false;
+      if (!res || !res.ok) { _syncStop = true; return; }   // a Study Hub.exe from before this
+      var changed = false;
+      Object.keys(res.states).forEach(function (c) {
+        if (_busy[c] || _dirtyCourses[c] || !isObj(res.states[c]) || (DESKTOP.revs[c] || 0) >= res.revs[c]) return;   // the save on its way brings it
+        var later = DESKTOP.states[c] ? diffState(parseJson(SAVED[c]) || clean(DESKTOP.states[c]), DESKTOP.states[c]) : null;
+        DESKTOP.revs[c] = res.revs[c];
+        SAVED[c] = JSON.stringify(res.states[c]);
+        DESKTOP.states[c] = applyChanges(res.states[c], later);
+        if (later) queueDesktopSave(c, DESKTOP.states[c], null);
+        if (D.course === c) S = DESKTOP.states[c];
+        changed = true;
+      });
+      if (res.settings && !Object.keys(_settingsToSend).length) {
+        if (_settingsSig && takeSettings(res.settings)) changed = true;
+        _settingsSig = res.settingsSig;
+      }
+      DESKTOP.links = res.links;
+      showAsk(res.ask);
+      if (changed) refreshPage();
+    }).catch(function () { pullDesktop.busy = false; });
+  }
+  function takeSettings(from) {
+    var any = false;
+    Object.keys(from).forEach(function (k) {
+      if (same(SET[k], from[k]) || JSON.stringify(SET[k]) !== _setSaved[k]) return;   // the same, or changed here and not saved yet
+      SET[k] = from[k]; if (DESKTOP) DESKTOP.settings[k] = from[k]; any = true;
+    });
+    if (any) noteSettings();
+    return any;
+  }
+  // New progress came in: the numbers on the home page are drawn again. Other pages are left alone, someone may be answering there.
+  function refreshPage() {
+    updateHeaderPills(); GAME.header();
+    if ((location.hash.replace(/^#/, "") || "home") !== "home" || document.querySelector(".command-overlay, dialog[open]")) return;
+    var a = document.activeElement, y = window.scrollY;
+    if (a && $view.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)) return;
+    route(); window.scrollTo(0, y);
+  }
+  // A practice app in a browser asks to be linked: the student compares the number and answers.
+  function showAsk(code) {
+    var box = document.getElementById("link-ask");
+    if (box && box.getAttribute("data-code") === code) return;
+    if (box) box.remove();
+    if (!code) return;
+    box = document.createElement("div");
+    box.id = "link-ask"; box.className = "desktop-upload-banner link-ask"; box.setAttribute("role", "alert"); box.setAttribute("data-code", code);
+    box.innerHTML = "<span>A practice app in your browser wants to save its progress here. Its number must be <strong>" + esc(code) + '</strong>.</span><span class="row"><button class="btn-primary" data-ok="1">Allow</button><button data-ok="">Don\'t allow</button></span>';
+    box.querySelectorAll("button").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var allow = !!b.getAttribute("data-ok");
+        box.innerHTML = "<span>" + (allow ? "Linked. Its progress arrives in a few seconds." : "Not linked.") + "</span>";
+        desktopPost("/api/link-answer", { code: code, allow: allow }).then(function (res) { if (!res.ok) toast("That request is too old. Press Link again in the browser."); });
+      });
+    });
+    document.body.appendChild(box);
+  }
+
+  // ---------- linked to Study Hub: a copy of the app opened as a file in a browser ----------
+  // Its progress stays in this browser too. What is new since the last sync ("base") goes to the open Study Hub, which answers
+  // with everything it has. While Study Hub is closed nothing is lost: the next sync sends it. The other side is link_sync in
+  // _system/desktop/app_host.py.
+  var HUBURL = "http://127.0.0.1:47615/link/", LINKKEY = "studyhub:link";
+  var LINK = DESKTOP ? null : readStore(LINKKEY), _link = { state: "", code: "", at: 0, busy: false, again: false, timer: null };
+  function linkKey(course) { return "studyhub:course:" + course; }    // not "studyapp:v1:": game.js reads those as courses
+  function readStore(k) { try { var v = parseJson(localStorage.getItem(k)); return isObj(v) ? v : null; } catch (e) { return null; } }
+  function linkPost(path, body) {
+    return fetch(HUBURL + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (j) { j.status = r.status; return j; }); });
+  }
+  function newId() { return Date.now().toString(36) + "-" + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2); }
+  function petSettings() {
+    var out = {};
+    Object.keys(SET).forEach(function (k) { if (k.indexOf("pet:") === 0 || k === "quests" || k === "goal" || k === "game") out[k] = SET[k]; });
+    return out;
+  }
+  // What to send for one course. It is written down first ("pending"): if the answer gets lost, the same changes go out
+  // again under the same id and the hub adds them only once.
+  function linkPart(key, now) {
+    var L = readStore(key) || {};
+    if (!L.pending && !same(L.base, now)) { L.pending = { id: newId(), cur: now }; localStorage.setItem(key, JSON.stringify(L)); }
+    return L;
+  }
+  function linkSync() {
+    clearTimeout(_link.timer);
+    if (!LINK) return Promise.resolve(false);
+    if (_link.busy) { _link.again = true; return Promise.resolve(false); }
+    _link.busy = true; _link.again = false;
+    var sent = {}, petKey = LINKKEY + ":pet", pet, body = { key: LINK.key, courses: [] };
+    try {
+      COURSES.forEach(function (c) {
+        var raw = parseJson(localStorage.getItem(storeKey(c.course))), L = linkPart(linkKey(c.course), clean(raw)), p = L.pending;
+        sent[c.course] = p;
+        body.courses.push({ course: c.course, rev: L.rev || 0, id: p ? p.id : "", first: !L.base, changes: p ? diffState(clean(L.base), p.cur) || { add: {}, set: {} } : null });
+      });
+      pet = linkPart(petKey, petSettings());
+      if (pet.pending) {
+        var ch = {}, was = pet.base || {};
+        Object.keys(pet.pending.cur).forEach(function (k) { if (!same(was[k], pet.pending.cur[k])) ch[k] = [was[k] === undefined ? null : was[k], pet.pending.cur[k]]; });
+        body.pet = { id: pet.pending.id, first: !pet.base, changes: ch };
+      }
+    } catch (e) { _link.busy = false; linkState("full"); return Promise.resolve(false); }
+    return linkPost("sync", body).then(function (res) {
+      if (res.status === 403 && res.hub === LINK.hub) { forgetLink(); linkState("removed"); return false; }
+      if (!res.ok) { linkState(res.status === 403 ? "closed" : "error"); return false; }
+      var changed = false;
+      COURSES.forEach(function (c) { if (res.courses[c.course] && linkTake(c.course, sent[c.course], res.courses[c.course])) changed = true; });
+      var P = readStore(petKey) || {};
+      if ((P.pending || {}).id === (pet.pending || {}).id) {
+        var before = pet.pending ? pet.pending.cur : pet.base || {}, mine = {};
+        Object.keys(SET).forEach(function (k) { if (!same(SET[k], before[k])) mine[k] = 1; });     // changed since it was sent
+        Object.keys(res.pet).forEach(function (k) { if (!mine[k] && !same(SET[k], res.pet[k])) { SET[k] = res.pet[k]; changed = true; } });
+        localStorage.setItem(petKey, JSON.stringify({ base: res.pet }));
+        saveSettings();
+      }
+      _link.at = Date.now(); linkState("linked");
+      if (changed) refreshPage();
+      return true;
+    }).catch(function () { linkState("closed"); return false; }).then(function (ok) {
+      _link.busy = false;
+      if (_link.again) linkSoon();
+      return ok;
+    });
+  }
+  // The hub's answer for one course: its progress, plus what was answered here since the changes were sent.
+  function linkTake(course, sent, got) {
+    var key = storeKey(course), L = readStore(linkKey(course)) || {};
+    if ((L.pending || {}).id !== (sent || {}).id) return false;     // another tab was first
+    if (!got.state) { if (sent) { L.base = sent.cur; delete L.pending; } L.rev = got.rev; localStorage.setItem(linkKey(course), JSON.stringify(L)); return false; }
+    if (D.course === course && JSON.stringify(S) !== SAVED[course]) save();
+    var raw = localStorage.getItem(key), next = applyChanges(got.state, diffState(sent ? sent.cur : clean(L.base), clean(parseJson(raw)))), text = JSON.stringify(next);
+    // the base first: if the browser stops in between, the next sync finds nothing to send twice
+    localStorage.setItem(linkKey(course), JSON.stringify({ base: clean(got.state), rev: got.rev }));
+    if (text === raw) return false;
+    localStorage.setItem(key, text);
+    SAVED[course] = text;
+    if (D.course === course) S = next;
+    return true;
+  }
+  function linkSoon() { if (LINK) { clearTimeout(_link.timer); _link.timer = setTimeout(linkSync, 400); } }
+  function linkState(s) {
+    if (_link.state === s && s !== "linked") return;
+    _link.state = s;
+    var el = document.getElementById("link-status"); if (el) el.textContent = linkText();
+    if (s === "removed") toast("Study Hub ended the link. Progress is saved only in this browser now.");
+  }
+  function linkText() {
+    if (_link.state === "closed") return "Study Hub is closed. Your answers are kept here and go there the next time both are open.";
+    if (_link.state === "full") return "This browser's storage is full, so progress can't be sent. Export it below.";
+    if (_link.state === "error") return "Study Hub could not save the last changes. They are kept here and sent again.";
+    return _link.at ? "Up to date with Study Hub since " + new Date(_link.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + "." : "Looking for Study Hub…";
+  }
+  function forgetLink() { LINK = null; try { localStorage.removeItem(LINKKEY); } catch (e) {} }
+  function askLink() {
+    var show = function (t) { document.querySelectorAll(".link-msg").forEach(function (el) { el.textContent = t; }); };
+    show("Looking for Study Hub…");
+    linkPost("ask", {}).then(function (ask) {
+      if (!ask.ok) throw new Error();
+      var text = "Now press Allow in the Study Hub window. The number there must be " + ask.code + ".";
+      show(text);
+      (function wait() {
+        setTimeout(function () {
+          linkPost("ask", { id: ask.id }).then(function (r) {
+            if (r.answer === "waiting") { show(text); return wait(); }
+            if (r.answer !== "yes") return show(r.answer === "no" ? "Not linked." : "The request ran out. Press Link again.");
+            var old = readStore(LINKKEY + ":last");
+            if (!old || old.hub !== r.hub) {     // another Study Hub: what was sent to the old one does not count
+              COURSES.forEach(function (c) { localStorage.removeItem(linkKey(c.course)); });
+              localStorage.removeItem(LINKKEY + ":pet");
+            }
+            LINK = { key: r.key, hub: r.hub };
+            localStorage.setItem(LINKKEY, JSON.stringify(LINK));
+            localStorage.setItem(LINKKEY + ":last", JSON.stringify({ hub: r.hub }));
+            linkSync().then(function (ok) {
+              toast(ok ? "Linked. Progress now goes to Study Hub." : "Linked. Progress goes to Study Hub when it is open.");
+              var at = location.hash.replace(/^#/, "") || "home";
+              if (at === "home" || at === "settings") route();
+            });
+          }).catch(function () { show("Study Hub was closed. Open it and press Link again."); });
+        }, 1200);
+      })();
+    }).catch(function () { show("Study Hub isn't open on this computer. Open it, then press Link again."); });
+  }
+  function linkBanner() {     // on the home page of a copy opened as a file, until it is linked or put away
+    try { if (DESKTOP || LINK || location.protocol !== "file:" || localStorage.getItem(LINKKEY + ":hide")) return ""; } catch (e) { return ""; }
+    return '<div class="desktop-upload-banner" id="link-banner"><span class="link-msg">Progress in this copy is saved only in this browser. Link it to send it to Study Hub.</span><span class="row"><button class="btn-primary link-go">Link to Study Hub</button><button id="link-hide">Not now</button></span></div>';
+  }
+  function linkCard() {
+    if (DESKTOP) return DESKTOP.links ? '<div class="card"><h3>Linked Browser Copies</h3><p class="field-hint">Practice apps in ' + (DESKTOP.links > 1 ? DESKTOP.links + " browsers" : "one browser") + ' send their progress here.</p><div class="row"><button id="unlink-all">End ' + (DESKTOP.links > 1 ? "these links" : "this link") + "</button></div></div>" : "";
+    return '<div class="card"><h3>Study Hub Link</h3>' + (LINK ?
+      '<p class="field-hint" id="link-status">' + esc(linkText()) + '</p><div class="row"><button id="link-now">Sync now</button><button id="link-end">End the link</button></div>' :
+      '<p class="field-hint link-msg">Saves this copy\'s progress in Study Hub too. Works on the computer that has Study Hub, while it is open.</p><div class="row"><button class="link-go">Link to Study Hub</button></div>') + "</div>";
+  }
+  function wireLink() {
+    on(".link-go", "click", askLink);
+    on("#link-hide", "click", function () { localStorage.setItem(LINKKEY + ":hide", "1"); $view.querySelector("#link-banner").remove(); toast("You can link it later in Settings."); });
+    on("#link-now", "click", function () { linkSync().then(function (ok) { if (ok) toast("Up to date with Study Hub"); }); });
+    on("#link-end", "click", function () { var key = LINK.key; forgetLink(); _link.state = ""; _link.at = 0; linkPost("remove", { key: key }).catch(function () {}); views.settings(); });
+    on("#unlink-all", "click", function () { desktopPost("/api/unlink", {}).then(function () { DESKTOP.links = 0; views.settings(); toast("Those copies save only in their own browser now"); }); });
+  }
+  // An import or a reset in a linked copy changes Study Hub too, so it needs Study Hub open and everything sent first.
+  function readyToReplace() {
+    if (!LINK) return Promise.resolve(true);
+    return linkSync().then(function (ok) {
+      if (!ok) toast("This copy is linked to Study Hub. Open Study Hub first, or end the link in Settings.");
+      return ok;
+    });
+  }
+
   // ---------- storage ----------
   function defaultSettings() {
     return { provider: "gemini", apiKey: "", model: "", newPerDay: 20, retention: 0.9, coverOpts: false, sounds: false, liked: Object.keys(TECHNIQUES) };
@@ -295,7 +510,7 @@
       localStorage.setItem(SETKEY, JSON.stringify(SET));
     } catch (e) {}
     noteSettings();
-    if (DESKTOP) queueDesktopSettings(changed, null);
+    if (DESKTOP) queueDesktopSettings(changed, null); else linkSoon();
   }
   function noteSettings() { _setSaved = {}; Object.keys(SET).forEach(function (k) { _setSaved[k] = JSON.stringify(SET[k]); }); }
   var _lastEvent = null;
@@ -306,6 +521,7 @@
       if (raw && raw !== known) S = applyChanges(parseJson(raw), diffState(clean(parseJson(known)), S)); // another window saved in between
       SAVED[D.course] = JSON.stringify(S);
       localStorage.setItem(KEY, SAVED[D.course]);
+      linkSoon();
     } catch (e) { toast("Could not save progress: this browser's storage is full or blocked. Export it in Settings."); }
   }
   // Replaces a course's progress on purpose (import, reset, undo). The previous progress is kept for "Restore".
@@ -326,6 +542,10 @@
     if (old) localStorage.setItem(storeKey(course) + ":before", JSON.stringify({ saved: today(), state: parseJson(old) }));
     SAVED[course] = JSON.stringify(s);
     localStorage.setItem(storeKey(course), SAVED[course]);
+    if (LINK) return linkPost("replace", { key: LINK.key, course: course, state: s }).then(function (res) {
+      if (!res.ok) throw new Error(res.error || "not saved");
+      localStorage.setItem(linkKey(course), JSON.stringify({ base: s, rev: res.rev }));
+    }).catch(function (e) { toast("Changed here, but not in Study Hub: " + e.message); });
     return Promise.resolve();
   }
   function hasBackup(course) {
@@ -1079,7 +1299,7 @@
       '<p class="page-subtitle">' + D.units.length + " chapters · " + D.formulas.length + " formulas · " + unitPracticeItems().length + " practice items · " + items("feynman").length + " Feynman topics" +
       (DESKTOP ? ' · <span class="desktop-badge">SQLite Desktop</span>' : "") + '</p></div>' +
       '<div class="header-actions-wrap">' + desktopBtns + '<button id="dash-track" class="btn">Open Study Track</button><button id="dash-test" class="btn btn-primary">Launch Timed Test</button></div></div>' +
-      '<div id="dash-upload-banner"></div>' + unfinishedHtml() + GAME.homeCard() +
+      '<div id="dash-upload-banner"></div>' + linkBanner() + unfinishedHtml() + GAME.homeCard() +
 
       '<section class="kpi-strip">' +
         kpiCard("Readiness Score", m.readiness.toFixed(1) + ' <span style="font-size:0.85rem;font-weight:600;color:var(--text-muted)">/ 100</span>', "30% Chapters · 45% Mastery · 25% Tests") +
@@ -1122,7 +1342,7 @@
         '<div class="card"><h2 class="card-title" style="margin-top:0">Recent Timed Test Trend</h2>' + buildTrendSvgHtml(m.recentTests) + "</div>" +
       "</div></div>");
 
-    wireUnfinished(); GAME.wireHome(views.home);
+    wireUnfinished(); GAME.wireHome(views.home); wireLink();
     on("#dash-track", "click", function () { location.hash = "#track"; });
     on("#dash-test", "click", function () { if (ARENA.phase !== "running") ARENA.phase = "lobby"; location.hash = "#test"; });
     on("#dash-open-pdf", "click", function () {
@@ -2236,11 +2456,11 @@
       '<label>Target retention <input type="number" id="ret" min="0.75" max="0.97" step="0.01" value="' + (SET.retention || 0.9) + '" style="width:90px"></label></div></div>' +
       '<div class="card"><h3>Memory Techniques I Like</h3><p class="field-hint">Shown first initially; later ranked automatically by your real recall performance.</p>' +
       Object.keys(TECHNIQUES).map(function (k) { return '<label class="check"><input type="checkbox" class="tech" value="' + k + '"' + ((SET.liked || []).indexOf(k) >= 0 ? " checked" : "") + "> " + TECHNIQUES[k] + "</label>"; }).join("") + "</div>" +
-      GAME.settingsCard() +
+      GAME.settingsCard() + linkCard() +
       '<div class="card"><h3>Interface Sounds</h3><label class="check"><input type="checkbox" id="set-sounds"' + (SET.sounds ? " checked" : "") + "> Play a short sound for answers and finished tests</label></div>" +
       '<div class="card"><h3>Progress Backup</h3><p class="field-hint">' + (HUB && ALL ? "Exports every course in one file." : "Exports " + esc(D.course) + ".") + ' Drop in <code>_guide/progress/</code> and run <code>/study-review</code> for a targeted review.</p><div class="row">' +
       '<button id="export">Export progress</button><label class="btn">Import <input type="file" id="import" accept=".json" hidden></label>'+ (!(HUB && ALL) && hasBackup(D.course) ? '<button id="restore">Undo last import or reset (' + esc(hasBackup(D.course)) + ")</button>" : "") + '<span class="spacer"></span><button class="bad" id="reset">Reset progress (' + esc(HUB && ALL ? "all courses" : D.course) + ")</button></div></div>" +
-      (DESKTOP ? '<div class="card"><h3>SQLite Database <span class="desktop-badge">Active</span></h3><p class="field-hint">All answers, FSRS-6 intervals, Feynman scores, and settings save automatically to your local SQLite database. <code>/study-review</code> reads it directly — no manual JSON export needed. Progress from the browser version is kept in that browser: to bring it here, use Export there and Import here.</p><p class="field-hint"><code>' + esc(DESKTOP.dbPath) + "</code></p></div>" : ""));
+      (DESKTOP ? '<div class="card"><h3>SQLite Database <span class="desktop-badge">Active</span></h3><p class="field-hint">All answers, FSRS-6 intervals, Feynman scores, and settings save automatically to your local SQLite database. <code>/study-review</code> reads it directly — no manual JSON export needed. Progress made in a practice app opened in your browser comes here too once you press Link to Study Hub in that app.</p><p class="field-hint"><code>' + esc(DESKTOP.dbPath) + "</code></p></div>" : ""));
 
     function readAI() { SET.provider = $view.querySelector("#prov").value; SET.apiKey = $view.querySelector("#key").value.trim(); SET.model = $view.querySelector("#model").value.trim() || PROVIDERS[SET.provider].model; saveSettings(); }
     on("#prov", "change", function (e) {
@@ -2253,7 +2473,7 @@
     on("#testkey", "click", function () { readAI(); ai("Reply OK.", [{ role: "user", text: "ping" }]).then(function () { toast("AI connection works"); }, function (e) { toast("AI error: " + e.message); }); });
     on("#npd", "change", function (e) { var v = parseInt(e.target.value, 10); SET.newPerDay = isNaN(v) ? 20 : Math.max(0, v); saveSettings(); });
     on("#set-sounds", "change", function (e) { SET.sounds = !!e.target.checked; saveSettings(); if (window.StudyUI) window.StudyUI.setSounds(SET.sounds); });
-    GAME.wireSettings();
+    GAME.wireSettings(); wireLink();
     on("#ret", "change", function (e) { SET.retention = clamp(+e.target.value || 0.9, 0.75, 0.97); saveSettings(); });
     on(".tech", "change", function () { SET.liked = Array.prototype.slice.call($view.querySelectorAll(".tech:checked")).map(function (c) { return c.value; }); saveSettings(); });
     on("#export", "click", function () {
@@ -2293,10 +2513,12 @@
           inCourse(ci, function () { now = progressSummary(S); });
           return j[0] + "\n  now: " + now + "\n  file: " + progressSummary(clean(j[1]));
         }).join("\n");
-        if (!confirm("Replace the progress saved here with this file?\n\n" + text + "\n\nYou can undo this in Settings.")) return;
+        return readyToReplace().then(function (ready) {
+        if (!ready || !confirm("Replace the progress saved here with this file?\n\n" + text + "\n\nYou can undo this in Settings.")) return;
         GAME.takePet(s.pet);
         Promise.all(jobs.map(function (j) { return replaceState(j[0], j[1]); })).then(function () {
           use(CI); updateHeaderPills(); views.settings(); toast("Progress imported");
+        });
         });
       }).catch(function (err) { toast("Could not import: " + err.message); });
     });
@@ -2310,15 +2532,16 @@
           done();
         });
       }
-      replaceState(D.course, parseJson(localStorage.getItem(KEY + ":before")).state).then(done);
+      readyToReplace().then(function (ready) { if (ready) replaceState(D.course, parseJson(localStorage.getItem(KEY + ":before")).state).then(done); });
     });
-    on("#reset", "click", function () {
+    on("#reset", "click", function () { readyToReplace().then(function (ready) {
+      if (!ready) return;
       if (HUB && ALL) {
         if (!confirm("Delete all progress for ALL " + COURSES.length + " courses?")) return;
         COURSES.forEach(function (c) { replaceState(c.course, blank()); }); use(CI); toast("All courses reset");
       } else if (confirm("Delete all progress for " + D.course + "?")) { replaceState(D.course, blank()); use(CI); views.settings(); toast("Reset"); }
       updateHeaderPills();
-    });
+    }); });
   };
   function looksLikeProgress(s) {
     if (!isObj(s) || "items" in s || "units" in s) return false;
@@ -2361,7 +2584,7 @@
     h('<div class="dashboard-grid">' +
       '<div class="page-header"><div><h1 class="page-title">Study Hub</h1><p class="page-subtitle">' + COURSES.length + " built course(s) · one practice app &amp; interleaved daily review" + (DESKTOP ? ' · <span class="desktop-badge">SQLite Desktop</span>' : "") + "</p></div>" +
       (DESKTOP ? '<div class="header-actions-wrap"><button class="btn btn-primary" id="hub-new-course">+ New Course &amp; Upload Materials</button></div>' : "") + "</div>" +
-      '<div id="hub-upload-banner"></div>' + GAME.homeCard() +
+      '<div id="hub-upload-banner"></div>' + linkBanner() + GAME.homeCard() +
       '<section class="kpi-strip">' +
         kpiCard("Avg Readiness", avgReady.toFixed(1) + " / 100", "Across " + COURSES.length + " courses") +
         kpiCard("Cards Due Today", String(dueAll), "Interleaved FSRS-6 queue") +
@@ -2378,7 +2601,7 @@
           '</td><td class="row"><button class="btn-sm btn-primary open-course" data-i="' + r.i + '">Open</button>' +
           (DESKTOP && meta && meta.has_pdf ? '<button class="btn-sm hub-pdf" data-course="' + esc(r.course) + '">PDF</button>' : "") + "</td></tr>";
       }).join("") + "</tbody></table></div></div>" + unbuiltHtml + "</div>");
-    GAME.wireHome(hubHome);
+    GAME.wireHome(hubHome); wireLink();
     on("#mix-recall", "click", function () { location.hash = "#recall"; });
     on("#mix-test", "click", mixedTest);
     on(".open-course", "click", function (e) { selectCourse(+e.currentTarget.getAttribute("data-i")); location.hash = "#home"; route(); });
@@ -2557,6 +2780,7 @@
   });
   window.addEventListener("storage", function (e) {
     if (DESKTOP) return;
+    if (e.key === LINKKEY) LINK = readStore(LINKKEY);
     if (e.key === SETKEY) { SET = loadSettings(); noteSettings(); }
     else if (e.key === KEY || (ALL && e.key && COURSES.some(function (c) { return e.key === storeKey(c.course); }))) {
       S = loadState(D.course); updateHeaderPills();
@@ -2569,4 +2793,10 @@
     if (a && !e.defaultPrevented && a.getAttribute("href") === location.hash) route();
   });
   route();
+  if (DESKTOP) { pullDesktop(); setInterval(pullDesktop, 4000); window.addEventListener("focus", pullDesktop); }
+  else {
+    linkSync();
+    setInterval(function () { if (!document.hidden) linkSync(); }, 15000);
+    window.addEventListener("focus", linkSync);
+  }
 })();

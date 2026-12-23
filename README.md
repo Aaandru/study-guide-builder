@@ -228,7 +228,9 @@ names change, so edit the field if a call fails, and use the Test button to chec
 
 Progress is saved in `_hub/study_guides.db` in this folder, the same for the Study Hub and every course. Use
 Settings → Export progress to back it up or move it to another computer. The one-file version keeps its own progress,
-in the browser that opens it: export it there and import it in the app to bring it over.
+in the browser that opens it. On the computer that has Study Hub, open both, press **Link to Study Hub** in the browser
+and **Allow** in Study Hub: from then on progress goes both ways whenever both are open. One link covers every course in
+that browser. On a phone, use Export there and Import in the app.
 
 ## Study Hub: one app for every course
 

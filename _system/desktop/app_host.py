@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import hashlib
 import functools
 import http.server
 import json
@@ -18,11 +19,13 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.parse
 from pathlib import Path
 
@@ -116,6 +119,61 @@ def apply_changes(state: dict, changes: dict) -> dict:
     return out
 
 
+# ---------- linked browser copies ----------
+# A practice app opened as a file in a browser keeps its progress in that browser. Once linked, it sends its changes here
+# and gets everything else back. Keep in step with the "linked to Study Hub" part of _system/app/app.js.
+
+LINK_PORT = 47615       # fixed, so that a page opened as a file can find the open Study Hub
+ASK_SECONDS = 180       # how long a request to link waits for an answer
+PET_KEYS = ("quests", "goal", "game")       # with every "pet:..." setting, the settings a linked copy shares
+
+
+def _shared_part(mine, now):
+    """What two copies of the same entry have in common, so that adding them up does not count it twice."""
+    if isinstance(mine, dict) and isinstance(now, dict):
+        return {f: _shared_part(mine[f], now[f]) for f in mine if f in now}
+    if _num(mine) and _num(now):
+        return min(mine, now)
+    return None
+
+
+def join_first(state: dict, changes: dict) -> dict:
+    """The changes of a copy that is linked for the first time, made safe to add. If both hold some of the same answers
+    (progress that was exported and imported before), the counters are not added up twice. The hub's own choices stay."""
+    changes = {"add": dict(changes.get("add") or {}), "set": dict(changes.get("set") or {})}
+    known = {json.dumps(x, sort_keys=True) for x in state.get("log") or []}
+    copied = any(json.dumps(x, sort_keys=True) in known for x in changes["add"].get("log") or [])
+    for k, c in list(changes["set"].items()):
+        now = state.get(k)
+        if isinstance(c, list):
+            if k == "newToday":
+                if copied and isinstance(now, dict) and isinstance(c[1], dict) and now.get("day") == c[1].get("day"):
+                    changes["set"][k] = [{"day": now["day"], "n": min(_num(now.get("n")), _num(c[1].get("n")))}, c[1]]
+            elif isinstance(now, dict) and any(now.values()):
+                del changes["set"][k]
+        elif copied and isinstance(now, dict):
+            changes["set"][k] = {i: [_shared_part(v[1], now.get(i)), v[1]] for i, v in c.items()}
+    return changes
+
+
+def merge_pet(saved: dict, changes: dict, first: bool) -> dict:
+    """The settings to change for a linked copy's pet, quests and goal: {key: [old, new]} -> {key: value}."""
+    has_pet = any(k.startswith("pet:") for k in saved)
+    changes = {k: v for k, v in changes.items() if k.startswith("pet:") or k in PET_KEYS}
+    if first:   # two pets meet: the one more seeds were spent on stays (as takePet in game.js does)
+        theirs = not has_pet or _num((changes.get("pet:spent") or [0, 0])[1]) > _num(saved.get("pet:spent"))
+        # every purchase and meal is a key of its own ("pet:own:<item>"), so those of both pets are kept
+        return {k: new for k, (_, new) in changes.items() if (theirs if k.startswith("pet:") and k.count(":") == 1 else k not in saved)}
+    out = {}
+    for k, (old, new) in changes.items():
+        if k == "pet:spent":
+            new = max(0, _num(saved.get(k)) + _num(new) - _num(old))
+        elif k in ("pet:owned", "pet:names", "pet:frozen") and isinstance(saved.get(k), dict) and isinstance(new, dict):
+            new = {**saved[k], **new}
+        out[k] = new
+    return out
+
+
 class StudyDB:
     """Thread-safe SQLite store for progress, settings, and events."""
 
@@ -157,6 +215,19 @@ class StudyDB:
                     course TEXT PRIMARY KEY,
                     state_json TEXT NOT NULL,
                     saved_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS links (
+                    key_hash TEXT PRIMARY KEY,
+                    made_at TEXT NOT NULL,
+                    used_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS link_seen (
+                    id TEXT PRIMARY KEY,
+                    ts REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS link_info (
+                    key TEXT PRIMARY KEY,
+                    value_json TEXT NOT NULL
                 );
                 """
             )
@@ -346,6 +417,110 @@ class StudyDB:
                     """,
                     (json.dumps(theme), ts_str),
                 )
+
+    # ----- linked browser copies. All of it is in the database, because each window is a program of its own.
+
+    def _info(self, key: str):
+        row = self._conn.execute("SELECT value_json FROM link_info WHERE key = ?", (key,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def _set_info(self, key: str, value) -> None:
+        self._conn.execute("INSERT OR REPLACE INTO link_info (key, value_json) VALUES (?, ?)", (key, json.dumps(value)))
+
+    def hub_id(self) -> str:
+        """Tells this Study Hub apart from one in another folder."""
+        with self._lock, self._conn:
+            self._conn.execute("INSERT OR IGNORE INTO link_info (key, value_json) VALUES ('hub_id', ?)", (json.dumps(secrets.token_hex(8)),))
+            return self._info("hub_id")
+
+    def ask_link(self) -> dict:
+        ask = {"id": secrets.token_urlsafe(18), "code": f"{secrets.randbelow(10000):04d}", "ts": time.time(), "ok": None}
+        with self._lock, self._conn:
+            self._set_info("ask", ask)
+        return ask
+
+    def open_ask(self) -> dict | None:
+        """The request that still waits for the student's answer."""
+        with self._lock:
+            ask = self._info("ask")
+        return ask if ask and ask["ok"] is None and 0 <= time.time() - ask["ts"] < ASK_SECONDS else None
+
+    def answer_ask(self, code: str, ok: bool) -> bool:
+        ask = self.open_ask()
+        if not ask or ask["code"] != code:
+            return False
+        with self._lock, self._conn:
+            self._set_info("ask", {**ask, "ok": bool(ok)})
+        return True
+
+    def ask_result(self, ask_id: str) -> dict:
+        """What the asking page gets: waiting, no, gone, or yes with its key. The key is given once and only its hash is kept."""
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            ask = self._info("ask")
+            if not ask or not secrets.compare_digest(str(ask["id"]).encode(), ask_id.encode()) or not 0 <= time.time() - ask["ts"] < ASK_SECONDS:
+                return {"answer": "gone"}
+            if ask["ok"] is None:
+                return {"answer": "waiting"}
+            self._conn.execute("DELETE FROM link_info WHERE key = 'ask'")
+            if not ask["ok"]:
+                return {"answer": "no"}
+            key = secrets.token_urlsafe(32)
+            self._conn.execute("INSERT INTO links (key_hash, made_at, used_at) VALUES (?, ?, ?)",
+                               (hashlib.sha256(key.encode()).hexdigest(), now_iso(), now_iso()))
+            return {"answer": "yes", "key": key}
+
+    def link_ok(self, key: str) -> bool:
+        with self._lock, self._conn:
+            return self._conn.execute("UPDATE links SET used_at = ? WHERE key_hash = ?",
+                                      (now_iso(), hashlib.sha256(key.encode()).hexdigest())).rowcount > 0
+
+    def count_links(self) -> int:
+        with self._lock:
+            return int(self._conn.execute("SELECT COUNT(*) FROM links").fetchone()[0])
+
+    def remove_links(self, key: str | None = None) -> None:
+        with self._lock, self._conn:
+            if key is None:
+                self._conn.execute("DELETE FROM links")
+            else:
+                self._conn.execute("DELETE FROM links WHERE key_hash = ?", (hashlib.sha256(key.encode()).hexdigest(),))
+
+    def _seen(self, sync_id: str) -> bool:
+        """True if these changes were added before (the answer got lost and the page sent them again)."""
+        if self._conn.execute("SELECT 1 FROM link_seen WHERE id = ?", (sync_id,)).fetchone():
+            return True
+        self._conn.execute("DELETE FROM link_seen WHERE ts < ?", (time.time() - 400 * 86400,))
+        self._conn.execute("INSERT INTO link_seen (id, ts) VALUES (?, ?)", (sync_id, time.time()))
+        return False
+
+    def link_sync(self, course: str, rev: int, sync_id: str, changes: dict | None, first: bool) -> dict:
+        """Add a linked copy's changes to a course. Returns the revision, and the whole progress if the copy does not have it yet."""
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            state, now_rev = self._read_state(course)
+            if changes and sync_id and not self._seen(sync_id):
+                state = state or {}
+                if first:
+                    changes = join_first(state, changes)
+                if state.get("log") and "days" not in state:    # progress from before there was XP: the app works the days out from the log
+                    changes = {"add": changes.get("add"), "set": {k: v for k, v in (changes.get("set") or {}).items() if k != "days"}}
+                self._write_state(course, apply_changes(state, changes))
+                self._add_events(course, (changes.get("add") or {}).get("log"))
+                state, now_rev = self._read_state(course)
+            return {"rev": now_rev, "state": state} if now_rev != rev else {"rev": now_rev}
+
+    def link_pet(self, sync_id: str, changes: dict, first: bool) -> dict:
+        """Add a linked copy's pet, quests and goal, and return the ones saved here."""
+        saved = self.get_settings()
+        new = {}
+        if changes and sync_id:
+            with self._lock, self._conn:
+                seen = self._seen(sync_id)
+            new = {} if seen else merge_pet(saved, changes, first)
+            if new:
+                self.set_settings(new)
+        return {k: v for k, v in {**saved, **new}.items() if k.startswith("pet:") or k in PET_KEYS}
 
     def get_stats(self) -> dict:
         with self._lock:
@@ -596,6 +771,7 @@ def make_handler(
             "backups": db.get_backups(),
             "workspaceCourses": list_workspace_courses(ws),
             "dbStats": db.get_stats(),
+            "links": db.count_links(),
         }
         if include_token:
             boot["token"] = token
@@ -694,6 +870,7 @@ def make_handler(
             path = urllib.parse.unquote(parsed.path)
             query = urllib.parse.parse_qs(parsed.query)
             if not self._is_local() or not self._check_token(query):
+                self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 1 << 20))     # unread, Windows drops the answer
                 return self._send_json(403, {"ok": False, "error": "Invalid session token."})
             try:
                 body = self._read_body_json()
@@ -716,6 +893,27 @@ def make_handler(
                     if newer is not None:
                         reply["state"] = newer
                     return self._send_json(200, reply)
+
+                if path == "/api/sync":     # what other windows and linked browser copies saved since this window last asked
+                    have = body.get("revs") if isinstance(body.get("revs"), dict) else {}
+                    revs = db.get_revs()
+                    settings = db.get_settings()
+                    sig = hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
+                    reply = {"ok": True, "revs": revs, "settingsSig": sig, "links": db.count_links(),
+                             "states": {c: db.get_state(c) for c, r in revs.items() if have.get(c) != r}}
+                    if body.get("settingsSig") != sig:
+                        reply["settings"] = settings
+                    ask = db.open_ask()
+                    if ask:
+                        reply["ask"] = ask["code"]
+                    return self._send_json(200, reply)
+
+                if path == "/api/link-answer":
+                    return self._send_json(200, {"ok": db.answer_ask(str(body.get("code") or ""), body.get("allow") is True)})
+
+                if path == "/api/unlink":
+                    db.remove_links()
+                    return self._send_json(200, {"ok": True})
 
                 if path == "/api/restore":
                     state, rev = db.restore(str(body.get("course") or "").strip())
@@ -769,6 +967,108 @@ def make_handler(
                 return self._send_json(500, {"ok": False, "error": str(e)})
 
     return Handler
+
+
+def make_link_handler(ws: Path, db: StudyDB):
+    """The part of Study Hub that practice apps opened as files in a browser can reach. Without a key, which only the student
+    can give out by pressing Allow in Study Hub, a page can do nothing here but ask for one."""
+    hub_id = db.hub_id()
+
+    class LinkHandler(http.server.BaseHTTPRequestHandler):
+        timeout = 20
+
+        def log_message(self, format, *args):  # noqa: A002
+            return
+
+        def _allowed(self) -> bool:
+            """Only pages opened as a file ("null") or served from this computer; never a web site."""
+            origin = self.headers.get("Origin", "")
+            local = urllib.parse.urlsplit(origin).hostname in ("127.0.0.1", "localhost") if origin.startswith("http://") else False
+            return (local or origin in ("null", "file://")) and self.headers.get("Host", "").split(":")[0] in ("127.0.0.1", "localhost")
+
+        def _reply(self, code: int, payload: dict | None = None) -> None:
+            raw = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else b""
+            self.send_response(code)
+            if self._allowed():
+                self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
+                self.send_header("Access-Control-Allow-Headers", "Content-Type")
+                self.send_header("Access-Control-Allow-Methods", "POST")
+                self.send_header("Access-Control-Allow-Private-Network", "true")
+            self.send_header("Vary", "Origin")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_OPTIONS(self) -> None:
+            self._reply(204 if self._allowed() else 403)
+
+        def do_POST(self) -> None:
+            if not self._allowed() or not self.headers.get("Content-Type", "").startswith("application/json"):
+                return self._reply(403, {"ok": False})
+            try:
+                length = int(self.headers.get("Content-Length") or "0")
+                if not 0 < length <= 25 * 1024 * 1024:
+                    raise ValueError("Wrong size.")
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                path = urllib.parse.urlsplit(self.path).path
+                if path == "/link/ask":
+                    if body.get("id"):
+                        return self._reply(200, {"ok": True, "hub": hub_id, **db.ask_result(str(body["id"]))})
+                    ask = db.ask_link()
+                    return self._reply(200, {"ok": True, "hub": hub_id, "id": ask["id"], "code": ask["code"]})
+                key = str(body.get("key") or "")
+                if not db.link_ok(key):
+                    return self._reply(403, {"ok": False, "hub": hub_id})
+                if path == "/link/remove":
+                    db.remove_links(key)
+                    return self._reply(200, {"ok": True})
+                known = {c["name"] for c in list_workspace_courses(ws)} | set(db.get_revs())
+                if path == "/link/replace":     # an import or a reset in the linked copy
+                    course, state = body.get("course"), body.get("state")
+                    if course not in known or not isinstance(state, dict):
+                        raise ValueError("Unknown course.")
+                    return self._reply(200, {"ok": True, "rev": db.set_state(course, state, backup=True)})
+                if path == "/link/sync":
+                    out = {}
+                    for c in body.get("courses") or []:
+                        if c.get("course") in known:
+                            changes = c.get("changes") if isinstance(c.get("changes"), dict) else None
+                            out[c["course"]] = db.link_sync(c["course"], int(c.get("rev") or 0), str(c.get("id") or ""), changes, c.get("first") is True)
+                    p = body.get("pet") if isinstance(body.get("pet"), dict) else {}
+                    pet = db.link_pet(str(p.get("id") or ""), p.get("changes") or {}, p.get("first") is True)
+                    return self._reply(200, {"ok": True, "hub": hub_id, "courses": out, "pet": pet})
+                return self._reply(404, {"ok": False})
+            except Exception as e:
+                return self._reply(400, {"ok": False, "error": str(e)})
+
+    return LinkHandler
+
+
+class LinkServer(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = not sys.platform.startswith("win")    # on Windows this would let two programs share the port
+
+    def server_bind(self) -> None:
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def serve_links(ws: Path, db: StudyDB, stop: threading.Event, port: int = LINK_PORT) -> None:
+    """Answer linked browser copies. Only one window can have the port; the others wait to take over when it closes."""
+    handler = make_link_handler(ws, db)
+    while not stop.is_set():
+        try:
+            server = LinkServer(("127.0.0.1", port), handler)
+        except OSError:
+            stop.wait(5)
+            continue
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        stop.wait()
+        server.shutdown()
+        server.server_close()
 
 
 def find_fallback_browser() -> str | None:
@@ -850,6 +1150,15 @@ def run_headless_check(url: str, token: str, ws: Path, db: StudyDB, out_path: st
         tdb.merge_state("_selftest", {"add": {}, "set": {"cards": {"a": [None, {"last": 1}]}}}, None, 1)
         _, both = tdb.merge_state("_selftest", {"add": {}, "set": {"cards": {"b": [None, {"last": 2}]}}}, None, 1)
         res["two_windows_ok"] = both is not None and sorted(both.get("cards", {})) == ["a", "b"] and both.get("mcq") == sample["mcq"]
+        # A browser copy: nothing without the student's yes, then its changes are added once, also when they are sent twice
+        ask = tdb.ask_link()
+        waits = tdb.ask_result(ask["id"])["answer"] == "waiting" and not tdb.link_ok("")
+        tdb.answer_ask(ask["code"], True)
+        key = tdb.ask_result(ask["id"]).get("key", "")
+        more = {"add": {}, "set": {"mcq": {"Q-T1-M01": [{"seen": 1, "correct": 0}, {"seen": 2, "correct": 1}]}}}
+        for _ in range(2):
+            linked = tdb.link_sync("_selftest", 0, "sync-1", more, False)
+        res["browser_link_ok"] = waits and tdb.link_ok(key) and linked["state"]["mcq"]["Q-T1-M01"]["seen"] == 2
         tdb.close()
 
     # Verify authenticated POST rejection without token
@@ -870,6 +1179,7 @@ def run_headless_check(url: str, token: str, ws: Path, db: StudyDB, out_path: st
         and res.get("bootstrap_status") == 200
         and res.get("sqlite_roundtrip_ok")
         and res.get("two_windows_ok")
+        and res.get("browser_link_ok")
         and res.get("auth_guard_ok")
     )
     text = json.dumps(res, ensure_ascii=False, indent=2)
@@ -914,10 +1224,12 @@ def main() -> int:
     url = f"http://127.0.0.1:{port}"
     srv_thread = threading.Thread(target=server.serve_forever, daemon=True)
     srv_thread.start()
+    stop_links = threading.Event()
 
     try:
         if args.headless_check:
             return run_headless_check(url, token, ws, db, args.check_out)
+        threading.Thread(target=serve_links, args=(ws, db, stop_links), daemon=True).start()
 
         title = f"{args.course} · Practice App" if args.course else "Study Hub · Practice App"
         icon_path = find_icon_path(ws)
@@ -971,6 +1283,7 @@ def main() -> int:
             shutil.rmtree(profile, ignore_errors=True)
             return 0
     finally:
+        stop_links.set()
         server.shutdown()
         server.server_close()
         db.close()
