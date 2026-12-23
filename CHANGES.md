@@ -1,5 +1,12 @@
 # Changes
 
+## 1.6: the desktop app installs itself on every computer
+- Windows, Mac and Linux now all get the desktop app, not the browser version. `guide.py desktop-build`, or the first export,
+  installs what it needs inside the kit's folder and builds `Study Hub.exe`, `Study Hub.app` or, on Linux, an app menu entry.
+- Every course gets a launcher that opens the app on that course. The browser version is only used when the app can't be
+  built, and the reason is shown.
+- Fixed: on Windows, a course with a letter such as ț, ł or 中 in its name got no shortcut.
+
 ## 1.5: levels, a streak and a study pet
 - New "Levels" page: every chapter is a path of short levels (read, warm-up, practice, formulas, cards, explain it) with a
   crown test at the end. Only the content the course has makes levels, and nothing you could open before is locked.

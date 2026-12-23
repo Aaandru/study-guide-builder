@@ -22,6 +22,8 @@ settings.local.json
 *.zip
 *.exe
 *.lnk
+*.app/
+*.desktop
 *.db*
 /Study Hub.html
 .venv/

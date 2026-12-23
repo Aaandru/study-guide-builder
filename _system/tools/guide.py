@@ -40,7 +40,7 @@ assemble    joins all finished items, in plan order, into "_guide/<Course> - Stu
             chapter's formulas in simple words (analogies/<ID>.json, PDF only)
 pdf         assembles, then prints "_guide/<Course> - Study Guide.pdf" with Edge or Chrome
             (headless) and reports the real page count
-app         builds the offline practice app in _guide/app/ (+ "<Course> - Practice App.html")
+app         builds the offline practice app in _guide/app/ and its desktop launcher "<Course> - Practice App"
 export      validate + cheatsheet + pdf + app (+ usage estimate)
 merge       joins _guide/formulas/*.json and _guide/bank/*.json into formulas.json and
             question_bank.json, and writes formula-index.md (validate/export do this too)
@@ -56,7 +56,7 @@ sync-agents regenerates CLAUDE.md, .claude/ and .codex/agents/ from .agents/ and
 commit      git save point for one course's guide: guide.py commit "Courses/X" C03 done  (undo: git --git-dir=Courses/.savepoints revert HEAD)
 weak        reads the app's exported progress and writes _guide/review/weak-points.md
 review-pdf  prints the newest review/R<n>.md as "<Course> - Review R<n>.pdf"
-hub         builds "Study Hub.html": one practice app for every course (no course needed)
+hub         builds the Study Hub: one desktop app for every course (no course needed)
 schedule    builds planner/study-plan.md and .ics from planner/exams.json (no course needed)
 serve       runs a local HTTP server (127.0.0.1); add --app to open a standalone desktop window
 
@@ -931,7 +931,10 @@ def cmd_usage(course_dir: Path) -> int:
 
 WORKSPACE = SYSTEM_DIR.parent
 DESKTOP_DIR = SYSTEM_DIR / "desktop"
-DESKTOP_EXE = WORKSPACE / "Study Hub.exe"
+DESKTOP_ENV = DESKTOP_DIR / "_build" / "env"      # a private Python environment, so nothing is installed outside this folder
+WINDOWS, MAC = sys.platform.startswith("win"), sys.platform == "darwin"
+DESKTOP_APP = WORKSPACE / ("Study Hub.exe" if WINDOWS else "Study Hub.app" if MAC else "Study Hub.desktop")
+LAUNCHER = ".lnk" if WINDOWS else ".app" if MAC else ".desktop"      # "<Course> - Practice App" + this
 DB_PATH = WORKSPACE / "_hub" / "study_guides.db"
 TEAM_FILE = SYSTEM_DIR / "agent-team.json"   # which model each agent runs on, per tool
 ANTIGRAVITY_ONLY = {"subagent", "mainAgent", "commandExecutionPolicy", "excludeDefaultComponents", "mcpServers"}
@@ -1036,7 +1039,7 @@ def git_commit(paths, message: str) -> str:
         (store / "info").mkdir(exist_ok=True)
         (store / "info" / "exclude").write_text(
             "# Only the guides are saved, never the course files\n/*/*\n!/*/_guide/\n/*/_guide/_text/\n/*/_guide/_build/\n"
-            "/*/_guide/app/\n/*/_guide/progress/\n/*/_guide/review/weak-points.md\n*.pdf\n*.html\n*.lnk\n", encoding="utf-8")
+            "/*/_guide/app/\n/*/_guide/progress/\n/*/_guide/review/weak-points.md\n*.pdf\n*.html\n*.lnk\n*.app/\n*.desktop\n", encoding="utf-8")
     subprocess.run(run + ["add", "-A", "--"] + [str(x) for x in paths], capture_output=True)
     r = subprocess.run(run + ["commit", "-m", message], capture_output=True, text=True)
     out = (r.stdout or "") + (r.stderr or "")
@@ -1271,94 +1274,172 @@ def course_dirs():
     return sorted(d for d in root.iterdir() if (d / "_guide" / "plan.json").exists()) if root.exists() else []
 
 
+# IShellLinkW keeps every letter of a name. The simpler WScript.Shell loses those outside the computer's own code page (ț, ş, ł, 中).
+SHORTCUT_PS = r"""
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+using System; using System.Text; using System.Runtime.InteropServices; using System.Runtime.InteropServices.ComTypes;
+[ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IShellLinkW {
+  void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder f, int n, IntPtr d, uint flags);
+  void GetIDList(out IntPtr l); void SetIDList(IntPtr l);
+  void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder s, int n); void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string s);
+  void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder s, int n); void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string s);
+  void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder s, int n); void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string s);
+  void GetHotkey(out short k); void SetHotkey(short k); void GetShowCmd(out int c); void SetShowCmd(int c);
+  void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder s, int n, out int i); void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string s, int i);
+  void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string s, uint r); void Resolve(IntPtr w, uint f); void SetPath([MarshalAs(UnmanagedType.LPWStr)] string s);
+}
+[ComImport, Guid("00021401-0000-0000-C000-000000000046")] class ShellLink {}
+public static class Shortcut {
+  public static void Save(string file, string target, string args, string dir, string icon, string about) {
+    var l = (IShellLinkW)new ShellLink();
+    l.SetPath(target); l.SetArguments(args); l.SetWorkingDirectory(dir); l.SetDescription(about);
+    if (icon != "") l.SetIconLocation(icon, 0);
+    ((IPersistFile)l).Save(file, true);
+  }
+}
+'@
+[Shortcut]::Save($env:SG_FILE, $env:SG_TARGET, $env:SG_ARGS, $env:SG_DIR, "$env:SG_ICON", $env:SG_ABOUT)
+"""
+
+
 def make_windows_shortcut(lnk_path: Path, target: Path, args: str, working_dir: Path,
                           icon: Path = None, description: str = "") -> bool:
-    """Create a Windows .lnk shortcut using WScript.Shell (zero third-party deps)."""
-    if not sys.platform.startswith("win"):
-        return False
-
-    def ps_q(s: str) -> str:
-        return "'" + str(s).replace("'", "''") + "'"
-
-    lines = [
-        "$sh = New-Object -ComObject WScript.Shell",
-        f"$sc = $sh.CreateShortcut({ps_q(str(lnk_path.resolve()))})",
-        f"$sc.TargetPath = {ps_q(str(target.resolve()))}",
-        f"$sc.Arguments = {ps_q(args)}",
-        f"$sc.WorkingDirectory = {ps_q(str(working_dir.resolve()))}",
-    ]
-    if icon and icon.is_file():
-        lines.append(f"$sc.IconLocation = {ps_q(str(icon.resolve()) + ',0')}")
-    if description:
-        lines.append(f"$sc.Description = {ps_q(description)}")
-    lines.append("$sc.Save()")
+    """Create a Windows .lnk shortcut. The values travel as environment variables, so no letter or quote needs escaping."""
+    values = {"SG_FILE": lnk_path.resolve(), "SG_TARGET": target.resolve(), "SG_ARGS": args, "SG_DIR": working_dir.resolve(),
+              "SG_ICON": icon.resolve() if icon and icon.is_file() else "", "SG_ABOUT": description}
     try:
         r = subprocess.run(
-            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "; ".join(lines)],
-            capture_output=True, text=True, timeout=30,
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand",
+             base64.b64encode(SHORTCUT_PS.encode("utf-16-le")).decode()],
+            capture_output=True, timeout=60, env={**os.environ, **{k: str(v) for k, v in values.items()}},
         )
         return r.returncode == 0 and lnk_path.is_file()
     except Exception:
         return False
 
 
-def find_pyinstaller() -> str | None:
-    cand = shutil.which("pyinstaller")
-    if cand:
-        return cand
-    beside = Path(sys.executable).parent / ("pyinstaller.exe" if sys.platform.startswith("win") else "pyinstaller")
-    return str(beside) if beside.is_file() else None
+def make_mac_launcher(app: Path, course: str) -> bool:
+    """A small app that opens Study Hub.app straight in one course."""
+    import plistlib
+    import shlex
+    try:
+        run = app / "Contents" / "MacOS" / "open-course"
+        (app / "Contents" / "Resources").mkdir(parents=True, exist_ok=True)
+        run.parent.mkdir(exist_ok=True)
+        run.write_text(f"#!/bin/sh\nexec /usr/bin/open -n {shlex.quote(str(DESKTOP_APP))} --args --course {shlex.quote(course)}\n", encoding="utf-8")
+        run.chmod(0o755)
+        info = {"CFBundleName": app.stem, "CFBundleExecutable": run.name, "CFBundlePackageType": "APPL", "LSUIElement": True,
+                "CFBundleIdentifier": "study-guides.course." + hashlib.sha256(course.encode("utf-8")).hexdigest()[:12]}
+        icon = next(iter(DESKTOP_APP.glob("Contents/Resources/*.icns")), None)
+        if icon:
+            shutil.copyfile(icon, app / "Contents" / "Resources" / "icon.icns")
+            info["CFBundleIconFile"] = "icon.icns"
+        (app / "Contents" / "Info.plist").write_bytes(plistlib.dumps(info))
+        return True
+    except OSError:
+        return False
+
+
+def make_linux_launcher(path: Path, name: str, course: str = "") -> bool:
+    """A .desktop file that opens the app in its own window (Chrome, Edge or Chromium without the browser's bars)."""
+    def quoted(x) -> str:       # the quoting rules of the desktop entry format
+        return '"' + re.sub(r'(["`$\\])', r"\\\1", str(x)).replace("\\", "\\\\").replace("%", "%%") + '"'
+    cmd = [sys.executable, DESKTOP_DIR / "app_host.py"] + (["--course", course] if course else [])
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"[Desktop Entry]\nType=Application\nName={name}\nExec={' '.join(quoted(x) for x in cmd)}\n"
+                        f"Icon={DESKTOP_DIR / 'app_icon.ico'}\nTerminal=false\nCategories=Education;\n", encoding="utf-8")
+        path.chmod(0o755)
+        return True
+    except OSError:
+        return False
+
+
+def make_launcher(path: Path, course: str) -> bool:
+    if WINDOWS:
+        return make_windows_shortcut(path, DESKTOP_APP, subprocess.list2cmdline(["--course", course]), WORKSPACE,
+                                     icon=DESKTOP_DIR / "app_icon.ico", description=f"{course} · practice app")
+    return make_mac_launcher(path, course) if MAC else make_linux_launcher(path, path.stem, course)
+
+
+def desktop_env() -> Path:
+    """The Python of the private environment that builds the app, installed on first use. Needs the internet that once."""
+    py = DESKTOP_ENV / ("Scripts/python.exe" if WINDOWS else "bin/python")
+    done = DESKTOP_ENV / "ready.txt"
+    want = f"{sys.version_info[0]}.{sys.version_info[1]} pyinstaller pywebview pillow"
+    if py.is_file() and done.is_file() and done.read_text(encoding="utf-8") == want:
+        return py
+    print("Installing the desktop app's parts into this folder (once, about 1-3 minutes)...", flush=True)
+    for cmd in ([sys.executable, "-m", "venv", "--clear", str(DESKTOP_ENV)],
+                [str(py), "-m", "pip", "install", "--disable-pip-version-check", "--quiet", *want.split()[1:]]):
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900)
+        if r.returncode:
+            raise RuntimeError((r.stderr or r.stdout).strip()[-600:])
+    done.write_text(want, encoding="utf-8")
+    return py
+
+
+def build_desktop_app() -> None:
+    """Build Study Hub.exe or Study Hub.app with pywebview and SQLite. Linux gets a launcher and an entry in the app menu."""
+    if not (WINDOWS or MAC):
+        if not find_browser():
+            raise RuntimeError("on Linux the app needs Chrome, Edge or Chromium for its window. Install one")
+        menu = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "applications" / "study-guides-hub.desktop"
+        if not make_linux_launcher(DESKTOP_APP, "Study Hub"):
+            raise RuntimeError(f"could not write {DESKTOP_APP}")
+        make_linux_launcher(menu, "Study Hub")
+        return
+    py = desktop_env()
+    build_root = DESKTOP_DIR / "_build"
+    icon = DESKTOP_DIR / "app_icon.ico"
+    cmd = [str(py), "-m", "PyInstaller", "--noconfirm", "--windowed", "--name", "Study Hub", "--distpath", str(build_root / "dist"),
+           "--workpath", str(build_root / "work"), "--specpath", str(build_root), "--collect-all", "webview"]
+    if WINDOWS:
+        cmd += ["--onefile", "--collect-all", "clr_loader", "--collect-all", "pythonnet"]
+    else:
+        cmd += ["--osx-bundle-identifier", "study-guides.hub"]
+    if icon.is_file():
+        cmd += ["--icon", str(icon), "--add-data", f"{icon}{os.pathsep}."]
+    print(f"Building {DESKTOP_APP.name} (about 1 minute)...", flush=True)
+    r = subprocess.run(cmd + [str(DESKTOP_DIR / "app_host.py")], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900)
+    built = build_root / "dist" / DESKTOP_APP.name
+    if r.returncode or not built.exists():
+        raise RuntimeError((r.stderr or r.stdout).strip()[-1500:])
+    if DESKTOP_APP.is_dir():
+        shutil.rmtree(DESKTOP_APP)
+    try:
+        shutil.move(str(built), str(DESKTOP_APP)) if MAC else os.replace(built, DESKTOP_APP)
+    except PermissionError:
+        raise RuntimeError(f"{DESKTOP_APP.name} is open. Close it, then run: guide.py desktop-build") from None
 
 
 def cmd_desktop_build(_course_dir=None) -> int:
-    """Compile Study Hub.exe (Windows native desktop app via pywebview + SQLite)."""
-    host = DESKTOP_DIR / "app_host.py"
-    if not host.is_file():
-        print(f"Missing desktop host: {host}")
+    """Install or rebuild the desktop app: Study Hub.exe, Study Hub.app or, on Linux, Study Hub.desktop."""
+    try:
+        build_desktop_app()
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+        print(f"The desktop app could not be built: {e}")
         return 1
-    icon = DESKTOP_DIR / "app_icon.ico"
-    icon_gen = DESKTOP_DIR / "make_icon.py"
-    if not icon.is_file() and icon_gen.is_file():
-        subprocess.run([sys.executable, str(icon_gen)], check=False)
-    pyi = find_pyinstaller()
-    if not pyi:
-        print("PyInstaller is not installed. Run: pip install pyinstaller pywebview pillow")
-        return 1
-    build_root = DESKTOP_DIR / "_build"
-    build_root.mkdir(parents=True, exist_ok=True)
-    cmd = [
-        pyi, "--noconfirm", "--onefile", "--windowed",
-        "--name", "Study Hub",
-        "--distpath", str(WORKSPACE),
-        "--workpath", str(build_root / "work"),
-        "--specpath", str(build_root),
-        "--collect-all", "webview",
-        "--collect-all", "clr_loader",
-        "--collect-all", "pythonnet",
-    ]
-    if icon.is_file():
-        cmd += ["--icon", str(icon), "--add-data", f"{icon}{os.pathsep}."]
-    cmd.append(str(host))
-    print("Building native desktop app (Study Hub.exe)...")
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
-    if r.returncode != 0 or not DESKTOP_EXE.is_file():
-        print("PyInstaller build failed:")
-        print((r.stderr or r.stdout)[-2000:])
-        return 1
-    mb = DESKTOP_EXE.stat().st_size / (1024 * 1024)
-    print(f"Built {DESKTOP_EXE} ({mb:.1f} MB).")
+    print(f"Built {DESKTOP_APP}")
     return 0
 
 
+DESKTOP_TRIED = False
+
+
 def ensure_desktop_app() -> Path | None:
-    if not sys.platform.startswith("win"):
-        return None
+    """The desktop app, built first if it is missing or older than its source. None if that is impossible on this computer."""
+    global DESKTOP_TRIED
     host = DESKTOP_DIR / "app_host.py"
-    needs_build = (not DESKTOP_EXE.is_file()) or (host.is_file() and host.stat().st_mtime > DESKTOP_EXE.stat().st_mtime)
-    if needs_build and find_pyinstaller():
-        if cmd_desktop_build() != 0:
-            return None
-    return DESKTOP_EXE if DESKTOP_EXE.is_file() else None
+    old = not DESKTOP_APP.exists() or (host.is_file() and host.stat().st_mtime > DESKTOP_APP.stat().st_mtime)
+    if old and not DESKTOP_TRIED:
+        DESKTOP_TRIED = True        # once per run: export asks for the app twice
+        if cmd_desktop_build():
+            print("WARNING The " + ("older desktop app is still there and works" if DESKTOP_APP.exists() else "browser version is used for now")
+                  + ". Fix the reason above, then run: guide.py desktop-build")
+    return DESKTOP_APP if DESKTOP_APP.exists() else None
 
 
 def built_app_data(course_dir: Path):
@@ -1426,13 +1507,12 @@ def cmd_open(_course_dir=None, extra=()) -> int:
             course_name = " ".join(extra)
     if not (WORKSPACE / "_hub" / "data.js").is_file():
         write_hub_bundle()
-    exe = DESKTOP_EXE if DESKTOP_EXE.is_file() else ensure_desktop_app()
-    if exe and exe.is_file():
-        cmd = [str(exe)]
-        if course_name:
-            cmd += ["--course", course_name]
+    app = ensure_desktop_app()
+    if app and (WINDOWS or MAC):
+        args = ["--course", course_name] if course_name else []
+        cmd = [str(app)] + args if WINDOWS else ["/usr/bin/open", "-n", str(app)] + (["--args"] + args if args else [])
         subprocess.Popen(cmd, cwd=str(WORKSPACE), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        print(f"Launched {exe.name}" + (f" ({course_name})" if course_name else "") + ".")
+        print(f"Launched {app.name}" + (f" ({course_name})" if course_name else "") + ".")
         return 0
     host = DESKTOP_DIR / "app_host.py"
     py = Path(sys.executable)
@@ -3093,20 +3173,14 @@ def cmd_app(course_dir: Path) -> int:
     print(f"Wrote {app / 'index.html'}: {len(units)} chapters, {len(data['formulas'])} formulas, "
           + ", ".join(f"{v} {k}" for k, v in sorted(kinds.items())))
     legacy_html = gdir / f"{name} - Practice App.html"
-    exe = ensure_desktop_app()
-    if exe:
-        lnk = gdir / f"{name} - Practice App.lnk"
-        icon = DESKTOP_DIR / "app_icon.ico"
-        ok = make_windows_shortcut(
-            lnk, exe, f'--course "{course}"', WORKSPACE,
-            icon=icon if icon.is_file() else None,
-            description=f"{course} · practice app",
-        )
-        if ok:
+    launcher = gdir / f"{name} - Practice App{LAUNCHER}"
+    if ensure_desktop_app():
+        if make_launcher(launcher, course):
             if legacy_html.exists():
                 legacy_html.unlink()
-            print(f"Open the desktop app by double-clicking: {lnk}")
+            print(f"Open the desktop app by double-clicking: {launcher}")
             return 0
+        print(f"WARNING could not make {launcher.name}. The course is still in the Study Hub.")
     legacy_html.write_text('<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=app/index.html">'
                            '<a href="app/index.html">Open the practice app</a>\n', encoding="utf-8")
     print(f"Open it by double-clicking: {legacy_html}")
@@ -3174,11 +3248,11 @@ def cmd_serve(_course_dir=None, extra=()) -> int:
         return 1
     base = f"http://127.0.0.1:{port}"
     urls = []
-    if (WORKSPACE / "Study Hub.html").exists():
-        urls.append(("Study Hub", f"{base}/" + urllib.parse.quote("Study Hub.html")))
+    if (WORKSPACE / "_hub" / "index.html").exists():
+        urls.append(("Study Hub", f"{base}/_hub/index.html"))
     for d in course_dirs():
         gdir = guide_dir(d)
-        for app_html in sorted(gdir.glob("* - Practice App.html")):
+        for app_html in sorted(gdir.glob("app/index.html")):
             rel = app_html.relative_to(WORKSPACE).as_posix()
             label = d.name
             if target_course and d.resolve() == target_course:

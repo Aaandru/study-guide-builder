@@ -93,5 +93,5 @@ than English: natural academic prose, English term in parentheses on first use. 
 ## Formats
 Chapters are Obsidian Markdown (`$…$`, `$$…$$`, callouts). App data: `bank/<ID>.json`
 and `formulas/<ID>.json`, checked by `guide.py validate`. The PDF and the native desktop
-app (`Study Hub.exe` + per-course `<Course> - Practice App.lnk` launchers, backed by
+app (Study Hub + one `<Course> - Practice App` launcher per course, backed by
 SQLite `_hub/study_guides.db`) are only ever built by `guide.py export`, never by hand.

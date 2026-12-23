@@ -48,7 +48,7 @@ Same output and quality as repeating `/study-next`, without stopping between ite
 ## Final report
 One table: course | chapters | PDF pages | app items (mcq, recall, feynman, formulas) |
 `Check` flags | skipped. Then the paths of each `<Course> - Study Guide.pdf`,
-`<Course> - Practice App.lnk`, and `Study Hub.exe`.
+`<Course> - Practice App`, and the Study Hub (endings as export printed them).
 
 ## Tip for the student
 For long runs give an explicit finish line, e.g. *"Run study-all for Finance. Keep going

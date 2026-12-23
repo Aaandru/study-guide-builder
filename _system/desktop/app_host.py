@@ -955,7 +955,7 @@ def main() -> int:
                 except KeyboardInterrupt:
                     pass
                 return 0
-            profile = ws / "_hub" / "app_profile"
+            profile = ws / "_hub" / f"app_profile_{port}"      # its own, or a second window would join the first and lose its server
             profile.mkdir(parents=True, exist_ok=True)
             cmd = [
                 browser,
@@ -968,6 +968,7 @@ def main() -> int:
             ]
             proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             proc.wait()
+            shutil.rmtree(profile, ignore_errors=True)
             return 0
     finally:
         server.shutdown()

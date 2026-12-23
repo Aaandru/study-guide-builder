@@ -26,3 +26,55 @@ jobs:
           git diff --exit-code
       - name: The sample course builds
         run: python _system/tools/guide.py export "_system/example/Corporate Finance (sample)"
+
+  desktop-app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Two courses, one with letters outside the usual code page
+        run: |
+          for c in "Finance" "Finanțe Łódź"; do
+            cp -R "_system/example/Corporate Finance (sample)" "Courses/$c"
+            C="$c" python -X utf8 -c "import json, os, pathlib; p = pathlib.Path('Courses', os.environ['C'], '_guide/plan.json'); d = json.loads(p.read_text('utf-8')); d['course'] = os.environ['C']; p.write_text(json.dumps(d), 'utf-8')"
+            python _system/tools/guide.py app "Courses/$c"
+          done
+      - name: The desktop app and both launchers are there, not the browser version
+        run: |
+          ls -d "Study Hub".* Courses/*/_guide/*"Practice App".*
+          test ! -e "Study Hub.html"
+          test "$(ls -d Courses/*/_guide/*"Practice App."{lnk,app,desktop} 2>/dev/null | wc -l)" -eq 2
+      - name: The app checks itself
+        run: |
+          case "$RUNNER_OS" in
+            Windows) "./Study Hub.exe" --headless-check --check-out check.json ;;
+            macOS) "Study Hub.app/Contents/MacOS/Study Hub" --headless-check --check-out check.json ;;
+            *) python _system/desktop/app_host.py --headless-check --check-out check.json ;;
+          esac
+          cat check.json
+      - name: A Mac launcher opens its course in a window
+        if: runner.os == 'macOS'
+        run: |
+          open "Courses/Finanțe Łódź/_guide/Finanțe Łódź - Practice App.app"
+          sleep 20
+          pgrep -fl -- "--course Finanțe Łódź"
+          screencapture -x window.png
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'macOS' && !cancelled()
+        with:
+          name: mac-window
+          path: window.png
+          if-no-files-found: ignore
+          retention-days: 3

@@ -1,6 +1,6 @@
 ---
 name: study-export
-description: Rebuilds a course's deliverables — the full study guide PDF (all chapters, tests, formula sheet, exam model) and the native desktop practice app (`Study Hub.exe` + per-course `.lnk` launcher backed by SQLite). Use when the student says "export", "make the PDF", "build the app", "rebuild", or "/study-export", or after editing units or JSON files by hand.
+description: Rebuilds a course's deliverables — the full study guide PDF (all chapters, tests, formula sheet, exam model) and the native desktop practice app (Study Hub + a launcher per course, backed by SQLite). Use when the student says "export", "make the PDF", "build the app", "rebuild", or "/study-export", or after editing units or JSON files by hand.
 ---
 
 # /study-export: build the PDF and the native desktop practice app
@@ -16,13 +16,16 @@ description: Rebuilds a course's deliverables — the full study guide PDF (all 
      `<Course> - Study Guide.pdf` with Edge or Chrome in headless mode. It reports the
      real page count. Hidden answers are moved to the end of each chapter, so the
      printed guide still works for active recall.
-   - app: updates `_guide/app/` and creates the native Windows desktop shortcut
-     `<Course> - Practice App.lnk` targeting `Study Hub.exe --course "<Course>"`
-     (compiling `Study Hub.exe` via `pywebview` + SQLite automatically if missing or
-     outdated; falls back to `.html` on non-Windows systems without PyInstaller).
+   - app: updates `_guide/app/` and makes the course's desktop launcher `<Course> - Practice App`
+     (`.lnk` on Windows, `.app` on Mac, `.desktop` on Linux). If the desktop app is missing or older than
+     its source, it is built first: `Study Hub.exe`, `Study Hub.app` or `Study Hub.desktop`. The first time
+     this downloads its parts and takes 2-5 minutes, so **give the first export a 10 minute timeout**.
+     Only if that fails (no internet, for example) you get a browser launcher `.html` and a `WARNING` with the
+     reason: fix the reason, run `guide.py desktop-build`, then export again. Never leave a student on the
+     browser version without saying so.
      It also writes `<Course> - Practice App (one file).html`, the same app in one file that
      opens on its own, offline.
-   - hub: updates `_hub/` (`data.js`) so `Study Hub.exe` includes every built course.
+   - hub: updates `_hub/` (`data.js`) so the Study Hub includes every built course.
    The app's interface always comes from `_system/app/` (`ui.js` and `ui.css`), built from
    three UI libraries: **Libraries.dev, Bencho and shadcn/ui** (all MIT). They are
    already built and work offline, so there is nothing to install.
@@ -35,9 +38,9 @@ description: Rebuilds a course's deliverables — the full study guide PDF (all 
    first, never solved steps), then export again.
 4. If no browser was found, tell the student to open `_guide/_build/pdf/print.html`
    and print it to PDF (Ctrl+P → Save as PDF). The output is the same.
-5. Report: PDF path and page count, desktop app paths (`<Course> - Practice App.lnk` and
-   `Study Hub.exe`, backed by SQLite `_hub/study_guides.db`), the one-file app, and item counts (mcq,
+5. Report: PDF path and page count, desktop app paths (`<Course> - Practice App` and
+   Study Hub, with the endings export printed, backed by SQLite `_hub/study_guides.db`), the one-file app, and item counts (mcq,
    recall, feynman, formulas). If any chapter has fewer than 8 mcq or 6 recall cards,
    say which ones. Mention `python _system/tools/guide.py open "Courses/<Course>"`
    (launches the native desktop window straight into that course) and
-   `python _system/tools/guide.py desktop-build` (rebuilds `Study Hub.exe`).
+   `python _system/tools/guide.py desktop-build` (installs or rebuilds the Study Hub).

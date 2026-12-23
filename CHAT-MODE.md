@@ -40,7 +40,8 @@ Read AGENTS.md, run guide.py status, and continue with study-next.
 have no Chrome or Edge, so the PDF step leaves `_guide/_build/pdf/print.html`. On your
 computer, open that file and press Ctrl+P → Save as PDF. Or run
 `python _system/tools/guide.py export "Courses/Finance"` locally, which prints the PDF
-directly. The app in `_guide/app/` works as it is: double-click `Finance - Practice App.html`.
+directly. The app in `_guide/app/` works as it is: double-click `index.html` in it. For the
+desktop app, run `python _system/tools/guide.py app "Courses/Finance"` in the kit on your own computer.
 
 **Review, plan and hub in a chat.**
 - *Targeted review:* upload your exported `progress - Finance.json` with the kit and

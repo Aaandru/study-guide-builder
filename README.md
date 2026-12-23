@@ -110,7 +110,14 @@ and run `python _system/tools/guide.py sync-agents`.
    agent can look at, and works better than the fallbacks.
 4. The PDF is printed with **Microsoft Edge** (built into Windows), Google Chrome or Chromium. On a Mac or Linux,
    install one of them. Without one you still get the app, and can print the PDF by hand.
-5. Open the folder in your agent: Claude Code (`claude` in that folder), Codex (`codex`),
+5. Install the app once. In the kit's folder:
+   ```
+   python _system/tools/guide.py desktop-build
+   ```
+   It takes 2-5 minutes, needs the internet, and puts everything inside this folder (about 100 MB on Windows and Mac).
+   You get `Study Hub.exe` on Windows, `Study Hub.app` on a Mac, or Study Hub in the app menu on Linux (there it needs
+   Chrome, Edge or Chromium). If you skip this, the first export does it.
+6. Open the folder in your agent: Claude Code (`claude` in that folder), Codex (`codex`),
    Antigravity, Cursor or VS Code with Copilot. Type `/` (or `$` in Codex) and check that `/study-plan`, `/study-next`,
    `/study-all`, `/study-export` and `/study-check` appear. If they don't, run
    `/skills reload`.
@@ -157,7 +164,8 @@ To rebuild the PDF and the app after you edit something, run `/study-export Fina
 | File | What it is |
 |---|---|
 | `Finance - Study Guide.pdf` | The full guide: cover, every chapter, before each test a formula sheet for the chapters it covers, the test itself, the full formula sheet, the exam model |
-| `Finance - Practice App.html` | Double-click it to open the app |
+| `Finance - Practice App` | Double-click it to open the app on this course |
+| `Finance - Practice App (one file).html` | The same app in one file, for a phone or to open without installing anything |
 | `units/`, `tests/`, `exam_model.md`, `cheatsheet.md` | The chapters as Markdown, for Obsidian |
 | `formulas/C01.json`, `bank/C01.json` … | Per-chapter data behind the app and the formula sheets (merged into `formulas.json` and `question_bank.json`, which you shouldn't edit) |
 | `analogies/C01.json` … | A simple breakdown and an everyday analogy for every formula, printed in the PDF only |
@@ -218,13 +226,14 @@ browser, or in `_hub/study_guides.db` if you use the desktop app, and is sent on
 that file. Default models: `gemini-3.8-flash`, `gpt-6-luna`, `claude-haiku-5-5`. Model
 names change, so edit the field if a call fails, and use the Test button to check.
 
-Progress is saved in the browser you use. Use Settings → Export progress to back it up,
-move it to another computer, or feed `/study-review` (below).
+Progress is saved in `_hub/study_guides.db` in this folder, the same for the Study Hub and every course. Use
+Settings → Export progress to back it up or move it to another computer. The one-file version keeps its own progress,
+in the browser that opens it: export it there and import it in the app to bring it over.
 
 ## Study Hub: one app for every course
 
-`Study Hub.html`, in the workspace root, opens one app for all your courses. Export builds
-it automatically, or run `python _system/tools/guide.py hub`.
+**Study Hub**, in the workspace root, is one desktop app for all your courses: `Study Hub.exe` on Windows, `Study Hub.app`
+on a Mac, `Study Hub` in the app menu on Linux. Export builds it and keeps it up to date.
 - The **All courses** view shows each course's exam countdown, cards due, test accuracy
   and weakest chapter, plus today's block from your study plan.
 - The **mixed daily session** interleaves due cards from every course, then gives a
@@ -232,10 +241,10 @@ it automatically, or run `python _system/tools/guide.py hub`.
   subjects like this helps you remember them longer.
 - Pick a single course in the menu at the top to use Feynman, Formulas or Mock exam for
   that course.
-- The hub and the single-course apps share progress when you open them in the same
-  browser (confirmed for Chrome and Edge over `file://`). For Firefox, Safari, or a
-  standalone desktop app window, run
-  `python _system/tools/guide.py serve --app` (or pass `"Courses/<Course>"` before `--app`).
+- The hub and the course launchers are the same app, so they share all progress.
+- **If the app can't be built** (no internet, for example), export says why and makes `Study Hub.html` and
+  `<Course> - Practice App.html` for your browser instead. Fix the reason, run `guide.py desktop-build`, then export again.
+- **If you move the folder,** run export again: the course launchers point to its old place.
 
 ## Targeted review: `/study-review`
 
@@ -409,7 +418,7 @@ Study Guides/
     example/                        a finished sample course
     share/                          the leak check and the list of files allowed in this repository
   planner/                          exams.json -> study-plan.md / .ics (from /study-schedule)
-  Study Hub.html                    one app for all courses (generated)
+  Study Hub.exe / .app / .desktop   the app for all courses (generated)
   Courses/                          your course folders go here
 ```
 
