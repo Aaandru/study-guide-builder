@@ -30,7 +30,7 @@
           "id": {"type": "string", "pattern": "^(C\\d{2}|S\\d{2}|T\\d+|CHEATSHEET|EXAM)$"},
           "kind": {"enum": ["course", "seminar", "test", "cheatsheet", "exam"]},
           "title": {"type": "string"},
-          "sources": {"type": "array", "items": {"type": "string"}, "description": "Filenames inside the course folder"},
+          "sources": {"type": "array", "items": {"type": "string"}, "description": "Filenames inside the course folder, or a video link as extract lists it: '<title> (video link)'"},
           "pairs_with": {"type": "string", "description": "Seminar <-> lecture link, e.g. S03 -> C03"},
           "covers": {"type": "array", "items": {"type": "string"}, "description": "Tests only: unit IDs covered"},
           "output": {"type": "string", "description": "Path relative to _guide/, e.g. units/C03-npv.md"},

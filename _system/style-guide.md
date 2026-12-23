@@ -28,5 +28,6 @@
 - Refer to other units by ID ("see C03"), not wiki-links: the guide is assembled into one file.
 
 ## Labels
-`[Supplement]` for outside content; `(slide 12)`, `(p. 4)` inline citations; `(verified)`
+`[Supplement]` for outside content; `(slide 12)`, `(p. 4)` inline citations, for a video `(12:30)` or, when
+the text cache gives a link, `([12:30](https://youtu.be/…?t=750))`; `(verified)`
 optional after a number recomputed in code.

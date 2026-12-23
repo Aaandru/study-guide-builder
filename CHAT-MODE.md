@@ -49,6 +49,8 @@ desktop app, run `python _system/tools/guide.py app "Courses/Finance"` in the ki
   follow .agents/skills/study-review/SKILL.md."*
 - *Study plan:* `/study-schedule` needs no course files, so any code-running chat can do
   it. Give it your exam dates and download `planner/study-plan.ics`.
+- *Videos:* run `guide.py extract` on your own computer, because chats usually can't open video links or listen to
+  recordings. Then upload `_guide.zip`, which holds the text and the pictures.
 - *Study Hub:* build it on your own computer with `python _system/tools/guide.py hub`,
   because it combines all your courses.
 - *Save points (Git):* use them only on your computer. In a chat, the `_guide.zip` you

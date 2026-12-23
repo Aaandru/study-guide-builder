@@ -29,7 +29,8 @@ import time
 import urllib.parse
 from pathlib import Path
 
-MATERIAL_EXTS = ("*.pdf", "*.pptx", "*.docx", "*.xlsx", "*.xls", "*.ipynb", "*.md", "*.txt")
+MATERIAL_EXTS = ("*.pdf", "*.pptx", "*.docx", "*.xlsx", "*.xls", "*.ipynb", "*.md", "*.txt",
+                 "*.mp4", "*.mkv", "*.webm", "*.mov", "*.m4v", "*.avi", "*.wmv", "*.mp3", "*.m4a", "*.wav", "*.srt", "*.vtt")
 BAD_COURSE_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 
@@ -643,7 +644,7 @@ def pick_material_files(window_ref: dict) -> list[str]:
                 dlg_type,
                 allow_multiple=True,
                 file_types=(
-                    "Course materials (*.pdf;*.pptx;*.docx;*.xlsx;*.xls;*.ipynb;*.md;*.txt)",
+                    "Course materials (" + ";".join(MATERIAL_EXTS) + ")",
                     "All files (*.*)",
                 ),
             )

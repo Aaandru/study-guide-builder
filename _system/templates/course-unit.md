@@ -15,7 +15,7 @@
   ` ⭐` at the end of their heading, so the student sees what the exam tests.
 
 ## Done when
-- Source line names file and slide range (a Word file: its heading or exercise number); nothing uncited or unlabelled `[Supplement]`.
+- Source line names file and slide range (a Word file: its heading or exercise number; a video: its times); nothing uncited or unlabelled `[Supplement]`.
 - Each worked example has Given/Find/Method/Steps/Answer/Check, numbers recomputed in code.
 - Pre-questions, a self-explanation prompt per worked example, and a "why" question in
   the self-check are present. Exercises to try differ from the solved ones.

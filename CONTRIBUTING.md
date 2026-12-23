@@ -23,6 +23,7 @@ A check on GitHub runs after the upload, so it can't take a leak back. Turn on t
 ## Where things are
 - `.agents/`: the instructions agents follow. After editing, run `python _system/tools/guide.py sync-agents`.
 - `_system/tools/guide.py`: everything mechanical. Standard library only.
+- `_system/tools/video.py`: reads recordings and video links. It installs its packages in `_system/_video/`, which Git ignores.
 - `_system/app/app.js`: the practice app. `_system/ui/`: its interface components; see the README there to rebuild.
 
 Test with `python _system/tools/guide.py export "_system/example/Corporate Finance (sample)"`.

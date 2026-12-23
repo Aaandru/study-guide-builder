@@ -25,7 +25,14 @@ its questions in step 8, and make small changes to `plan.json` yourself.
 2. **Take stock of every file** in the course folder, `_guide/` excepted. First run
    `python _system/tools/guide.py extract "Courses/<Course>"`. It converts every PDF,
    `.pptx`, `.docx`, `.xlsx`, and `.xls` (plus `.md`/`.txt`) to page-numbered text in `_guide/_text/`, once, and prints each file's pages, its token
-   size and a suggested page budget for the whole course. If it says pypdf is missing, run `pip install pypdf` and run it again. Then,
+   size and a suggested page budget for the whole course. If it says pypdf is missing, run `pip install pypdf` and run it again.
+   **Videos:** `extract` also reads recordings in the folder (`.mp4`, `.mkv`, `.mp3`…) and the links in
+   the course's `videos.txt`. When the student gives a link, add it with
+   `python _system/tools/guide.py add-video "Courses/<Course>" <link> [title]`, then run `extract`. It
+   writes what is said, with times, and saves a picture of each slide or board. The
+   first time, it installs what it needs by itself. A recording without captions can take as long as the recording itself: tell the student, run
+   `extract` in the background, and if it is cut off run it again (it goes on where it stopped).
+   Then,
    for each file, record the name, its type (lecture, seminar, past exam or model,
    syllabus, other), its number if it has one, and its pages. Confirm the type and topic
    by reading only the first page or two of its text in `_guide/_text/`. Do not trust
@@ -36,6 +43,11 @@ its questions in step 8, and make small changes to `plan.json` yourself.
    - Signals for lectures: "Lecture", "L1", "Chapter", "Slides", or the same in the course's language.
    - Signals for seminars: "Seminar", "S1", "Tutorial", "Exercises", "Problem set", "Lab".
    - Signals for the exam: "Exam", "Past paper", "Model", "Test", "Syllabus".
+   - A video is a lecture or seminar like any other file. If it covers the same topic as a slide
+     file, put both in the same item's `sources`. In `sources`, write a link exactly as extract
+     lists it: `<title> (video link)`.
+   - A video behind a login (Moodle, Teams, Zoom) can't be opened from its link: ask the student to
+     download the recording, if they are allowed to, and put it in the course folder.
    - A file you cannot read (a scan without text, `.ppt`, `.doc`): list it under
      "Could not read" and ask the student to export it as a PDF.
 

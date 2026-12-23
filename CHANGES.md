@@ -1,5 +1,14 @@
 # Changes
 
+## 1.8: the kit learns from videos
+- Put a recording in the course folder, or give the agent a video link (YouTube, a playlist and most public video sites;
+  `guide.py add-video`, or a text file with "video" in its name in the course folder). `extract` turns it into text with times and a picture of
+  each slide or board, and the guide cites the minute. YouTube citations open the video there.
+- Captions are used when there are any. Otherwise the speech is written down on your own computer; a run that is cut off
+  goes on where it stopped, and when the internet drops it waits for it.
+- `coverage` lists the parts of a video no chapter cites, and `validate` finds times past its end.
+- The parts that read videos install themselves inside the kit's folder the first time a course has a video.
+
 ## 1.7: every app is linked to the Study Hub
 - An open Study Hub window follows the other windows: what you answer in a course's app shows there within a few seconds.
 - A practice app opened in the browser (the one-file version) can send its progress to Study Hub. Press "Link to Study Hub"

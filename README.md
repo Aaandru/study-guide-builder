@@ -6,7 +6,7 @@
 > professors and publishers. Everything in `Courses/` stays on your computer: Git ignores it, and a
 > [leak check](CONTRIBUTING.md#the-leak-check) blocks it if it slips through.
 
-This workspace turns your lecture and seminar files into three things for each course
+This workspace turns your lecture and seminar files, recordings and video links into three things for each course
 (Finance, Statistics and so on):
 
 1. **A study guide PDF** of under 100 pages. It contains every lecture and seminar as a
@@ -137,6 +137,24 @@ Courses/
 PDFs work best, though `guide.py extract` also reads `.pptx`, `.docx`, `.xlsx` and `.xls` directly, equations included (export older `.ppt` and `.doc` files to PDF first). The agent writes only
 into `Courses/<course>/_guide/` and never changes your files.
 
+### Videos
+
+Lectures on video work too, as files or as links:
+
+- **Files:** put the recording (`.mp4`, `.mkv`, `.webm`, `.mov`, `.mp3`, `.m4a`…) in the course folder. If you have its
+  captions (`.srt` or `.vtt`) under the same name, they are used.
+- **Links:** give the agent the link, or put it in a text file with "video" in its name (such as `videos.txt`) in the course folder, one link on each line, with a title
+  after it if you like. YouTube videos and playlists work, and so do most other public video sites.
+
+`extract` writes down what is said, with times, and saves a picture of each slide or board. The guide then cites the minute,
+and for YouTube the citation opens the video there. Captions are used when the video has them. Without captions, the speech
+is written down on your own computer, for free: this can take as long as the video itself, and it can be stopped and
+continued. Names and formulas can be misheard, so the agent checks them against the pictures.
+
+The first time, `extract` installs what it needs inside the kit's folder (about 500 MB, once). The speech model, up to
+about 1.6 GB, is downloaded when it's first needed. Video links need Python 3.11 or newer. A video behind a login (Moodle, Teams, Zoom) can't be opened from its
+link: download the recording and put it in the folder. Only use videos you are allowed to download.
+
 ## Two ways to build a guide
 
 First run `/study-plan Finance` (once per course). The agent lists the files, proposes the
@@ -169,7 +187,7 @@ To rebuild the PDF and the app after you edit something, run `/study-export Fina
 | `units/`, `tests/`, `exam_model.md`, `cheatsheet.md` | The chapters as Markdown, for Obsidian |
 | `formulas/C01.json`, `bank/C01.json` … | Per-chapter data behind the app and the formula sheets (merged into `formulas.json` and `question_bank.json`, which you shouldn't edit) |
 | `analogies/C01.json` … | A simple breakdown and an everyday analogy for every formula, printed in the PDF only |
-| `_text/` | The text cache of your PDFs (`_text/img/` holds images of image-only or garbled pages) |
+| `_text/` | The text cache of your files and videos (`_text/img/` holds images of image-only or garbled pages, and the slides and boards shown in videos) |
 | `review/R1.md`, `<Course> - Review R1.pdf` | Targeted reviews from `/study-review` |
 | `usage.md` | Estimated tokens per chapter |
 
@@ -414,8 +432,9 @@ Study Guides/
     lib/  vendor/                   Markdown + math rendering (KaTeX, marked; MIT licensed)
     templates/  schemas/            chapter layouts, data formats
     style-guide.md  quality-checklist.md  app-content-guide.md  analogy-guide.md
+    tools/video.py                  reads recordings and video links
     tools/guide.py                  status, validate, pages, cheatsheet, assemble, pdf, app, export,
-                                    merge, extract, digest, coverage, judge, usage, sync-agents,
+                                    merge, extract, add-video, digest, coverage, judge, usage, sync-agents,
                                     commit, weak, review-pdf, hub, schedule  (run with --help)
     example/                        a finished sample course
     share/                          the leak check and the list of files allowed in this repository

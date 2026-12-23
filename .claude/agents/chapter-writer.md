@@ -22,7 +22,9 @@ course folder (e.g. `Courses/Finance`) and the item ID (e.g. `C03`).
    For `course` and `seminar` also `_system/analogy-guide.md`.
 3. `<course>/_guide/formula-index.md`, if it exists (never `formulas.json`).
 4. Source material:
-   - `course`/`seminar`: ONLY this item's `_guide/_text/` files completely.
+   - `course`/`seminar`: ONLY this item's `_guide/_text/` files completely. For a video also open the
+     `SCREEN` pictures it names wherever the speech explains a formula, number, table or graph. Speech is
+     often misheard: when it and the picture disagree, the picture is right.
    - `test`: `python _system/tools/guide.py digest "<course>" <covers…>` (plus 2-3 earlier IDs).
    - `exam`: `python _system/tools/guide.py digest "<course>" all` (+ past exam text if one exists).
 

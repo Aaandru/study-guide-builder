@@ -15,6 +15,7 @@ Usage:
   python _system/tools/guide.py export     "Courses/<Course>"
   python _system/tools/guide.py merge      "Courses/<Course>"
   python _system/tools/guide.py extract    "Courses/<Course>"
+  python _system/tools/guide.py add-video  "Courses/<Course>" <link> [title]
   python _system/tools/guide.py digest     "Courses/<Course>" C01 S01 | all
   python _system/tools/guide.py coverage   "Courses/<Course>" [C03]
   python _system/tools/guide.py judge      "Courses/<Course>" C03
@@ -46,6 +47,8 @@ merge       joins _guide/formulas/*.json and _guide/bank/*.json into formulas.js
             question_bank.json, and writes formula-index.md (validate/export do this too)
 extract     converts every source PDF to cleaned, page-numbered text in _guide/_text/ (drops running
             headers/footers, folds slide build-ups) and suggests a page budget (needs: pip install pypdf)
+            Recordings and the links in videos.txt become text with times plus pictures of the slides (video.py)
+add-video   puts a video link in the course's videos.txt; extract then reads it
 digest      compact summary of finished units (takeaways, formulas, solved answers, app questions used):
             what tests and the exam model are written from
 coverage    source pages with content that a chapter never cites (check only those for gaps)
@@ -77,6 +80,9 @@ import tempfile
 import time
 import unicodedata
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import video
 
 try:  # accented letters on Windows consoles
     sys.stdout.reconfigure(encoding="utf-8")
@@ -542,7 +548,7 @@ def suggest_budget(index: dict) -> str:
     lectures and seminars, plus cheatsheet, tests and exam, capped at the 95-page plan limit."""
     exam_like = re.compile(r"exam|subiect|model|fi[sș]a|syllabus|test", re.I)
     units = [k for k, v in index.items() if v.get("tokens") and not exam_like.search(k)]
-    tokens = sum(index[k].get("tokens", 0) for k in units)
+    tokens = sum(index[k].get("budget_tokens", index[k].get("tokens", 0)) for k in units)
     if not units:
         return ""
     content = max(3 * len(units), round(tokens / 1400))      # a chapter with solved exercises needs about 3 pages
@@ -821,6 +827,9 @@ def cmd_extract(course_dir: Path) -> int:
                          "tokens": est_tokens(len(text)), "cache": target.name, "v": CLEAN_VERSION}
                 index[rel] = entry
             rows.append((rel, "-", entry.get("tokens"), "-", "ok"))
+        elif suffix == ".txt" and video.links_in(src)[1]:      # only video links: read below, one by one
+            if index.pop(rel, None):
+                target.unlink(missing_ok=True)
         elif suffix in (".md", ".txt"):
             if not fresh:
                 text = src.read_text(encoding="utf-8", errors="replace")
@@ -853,7 +862,21 @@ def cmd_extract(course_dir: Path) -> int:
             rows.append((rel, "-", "-", "-", "export to PDF, then run extract again"))
         elif suffix in (".png", ".jpg", ".jpeg"):
             rows.append((rel, "-", "-", "-", "image: read directly"))
-    index_path.write_text(json.dumps(index, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    def save_index():
+        write_whole(index_path, json.dumps(index, ensure_ascii=False, indent=1))
+
+    save_index()
+    video_rows, video_needs, offline = video.extract_media(course_dir, out_dir, index, save_index, est_tokens)
+    if video_needs and not os.environ.get("STUDY_VIDEO_ENV"):
+        try:
+            py = video.private_python()
+        except Exception as e:
+            print(f"The parts that read videos could not be installed: {str(e)[-400:]}")
+        else:
+            sys.stdout.flush()
+            return subprocess.run([str(py), str(Path(__file__).resolve()), "extract", str(course_dir)], env=video.private_environ()).returncode
+    rows += video_rows
     print(f"{'file':<44}{'pages':>6}{'text tok':>10}{'PDF tok':>10}  status")
     t_text = t_pdf = 0
     for rel, pages, tok, pdf_tok, status in rows:
@@ -870,10 +893,13 @@ def cmd_extract(course_dir: Path) -> int:
     hint = suggest_budget(index)
     if hint:
         print(hint)
+    if video_needs:
+        print(f'Install what the videos need once with:  "{sys.executable}" -m pip install ' + " ".join(video_needs) + "   (then run extract again)")
     if need_pypdf:
         print("Install the PDF reader once with:  pip install pypdf   (then run extract again)")
-        return 1
-    return 0
+    if offline:
+        print("The internet connection was lost, so some videos were not read. Run extract again: it goes on where it stopped.")
+    return 1 if need_pypdf or video_needs or offline else 0
 
 
 # ---------- usage estimate ----------
@@ -2033,6 +2059,14 @@ def cmd_coverage(course_dir: Path, extra=()) -> int:
             if not e:
                 continue
             text = read_text(gdir / "_text" / e["cache"])
+            if e.get("kind") == "video":
+                times = video.cited_times(body)
+                gaps = [label for a, b, label, rest in video.sections_of(text)
+                        if len(rest.strip()) >= 100 and not any(x < b and y >= a for x, y in times)]
+                if gaps:
+                    total += len(gaps)
+                    print(f"{it['id']} · {src}: times never cited: {', '.join(gaps)}")
+                continue
             pages = re.split(r"^## p\. ", text, flags=re.M)[1:]
             missing = []
             for chunk in pages:
@@ -2393,6 +2427,15 @@ def page_problems(text: str, index: dict, sources) -> list:
             page = int(b or a)
             if page > last:
                 out.append(f"cites page/slide {page} of {what}, which has {last}")
+    films = {n: e for n, e in index.items() if e.get("kind") == "video"}
+    for line in text.splitlines() if films else ():
+        here = [n for n in films if n.replace(video.LINK_SUFFIX, "") in line]
+        here = [n for n in here if not any(n != o and n.replace(video.LINK_SUFFIX, "") in o for o in here)]
+        if len(here) == 1:
+            name = here[0].replace(video.LINK_SUFFIX, "")
+            late = [b for _, b in video.cited_times(line.split(name)[-1]) if b > films[here[0]]["seconds"] + 2]
+            if late:
+                out.append(f"cites {video.clock(late[0])} of {name}, which is {video.clock(films[here[0]]['seconds'])} long")
     return out
 
 
@@ -2468,7 +2511,7 @@ def cmd_validate(course_dir: Path, extra=()) -> int:
             if key not in it:
                 E(f"plan.json {iid}: missing '{key}'")
         for src in it.get("sources", []):
-            if not (course_dir / src).exists():
+            if not (course_dir / src).exists() and not (load_json(gdir / "_text" / "index.json") or {}).get(src, {}).get("url"):
                 E(f"plan.json {iid}: source file not found: {src}")
         for cov in it.get("covers", []):
             if cov not in ids:
@@ -3296,7 +3339,7 @@ def cmd_serve(_course_dir=None, extra=()) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=["status", "next", "set-status", "finish", "validate", "pages", "cheatsheet", "assemble", "pdf", "app",
-                                            "export", "merge", "extract", "usage", "sync-agents",
+                                            "export", "merge", "extract", "add-video", "usage", "sync-agents",
                                             "commit", "weak", "review-pdf", "hub", "open", "desktop-build", "schedule", "serve", "digest", "judge", "coverage"])
     parser.add_argument("course_dir", nargs="?", help='e.g. "Courses/Finance" (not needed for sync-agents, hub, open, desktop-build, schedule, serve)')
     parser.add_argument("extra", nargs="*", help="set-status: ID status; finish/validate/pages: ID; commit: message; weak: progress file; review-pdf: R1; digest: unit IDs or all; serve: [port] [--open]")
@@ -3317,6 +3360,8 @@ def main() -> int:
     course_dir = Path(args.course_dir)
     if not course_dir.is_dir():
         sys.exit(f"Course folder not found: {course_dir}")
+    if args.command == "add-video":
+        return video.add_link(course_dir, args.extra)
     unit_extra = [args.unit] if args.unit else list(args.extra)
     if args.command in ("commit", "weak", "review-pdf", "digest", "judge", "coverage", "set-status", "finish", "next"):
         return {"commit": cmd_commit, "weak": cmd_weak, "review-pdf": cmd_review_pdf,

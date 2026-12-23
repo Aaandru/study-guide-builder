@@ -33,7 +33,9 @@ subagents: do every step yourself (see "Team" in `AGENTS.md`).
 
 4. Course and seminar: read the item's cache files completely (in parts if long). Cite
    pages from the `## p. N` headings. Lines like `## p. 4 = p. 5` are slide build-ups
-   whose text is all on the later page. Read `_guide/formula-index.md` for existing IDs.
+   whose text is all on the later page. A video's
+   headings are times (`## 12:30-15:10`): cite those, and open its `SCREEN` pictures where the speech
+   explains a formula, number, table or graph. Read `_guide/formula-index.md` for existing IDs.
    If `_text/` is missing or stale, run `guide.py extract` first.
 
 ## Write

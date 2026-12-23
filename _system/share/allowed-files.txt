@@ -100,6 +100,7 @@ _system/templates/course-unit.md
 _system/templates/exam-model.md
 _system/templates/seminar-unit.md
 _system/tools/guide.py
+_system/tools/video.py
 _system/ui/README.md
 _system/ui/package-lock.json
 _system/ui/package.json
