@@ -6,7 +6,8 @@
    - with each course's progress: days  {"2026-12-23": {xp, n, right, cards, talks, tests, levels, perfect, best}}
                                   path  {"C01:L1": {best, attempts, last}}          the best first-try score of each level
                                   awards {"<id>": {t, seeds}}                       things that are given only once
-   - with the settings, shared by all courses: pet:* (kind, names, clothes, food, seeds spent, streak freezes), quests, goal, game
+   - with the settings, shared by all courses: pet:* (kind, names, clothes, food …), quests, goal, game. Everything bought is a
+                                  setting of its own: pet:own:<item>, pet:food:<window>, pet:fz:<window>, pet:froze:<day>
    XP, level and streak are always worked out from `days` of all courses, so nothing can get out of step.
    Points reward effort, never a grade the student gives themselves: a card is worth the same whether it was "Again" or "Easy". */
 (function () {
@@ -22,6 +23,7 @@
     ["plant", "Plant", 40, "thing"], ["lamp", "Lamp", 60, "thing"], ["wheel", "Hamster wheel", 120, "thing"],
     ["meadow", "Meadow", 100, "room"], ["night", "Night sky", 120, "room"], ["beach", "Beach", 160, "room"]];
   var FREEZE = 60, MAX_FREEZE = 2;
+  var WINDOW = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);   // names this window's purchases
   var HUES = ["#2230e0", "#0b8276", "#7a3fd0", "#c2410c", "#b0246a"];
 
   // A saved number, whatever a damaged or hand-edited file holds.
@@ -128,6 +130,18 @@
       if (P.kinds.indexOf(p.kind) < 0) p.kind = "hamster";
       if (!sold(p.room, "room")) p.room = "study";
       p.things = p.things.filter(function (id) { return sold(id, "thing"); });
+      // What was bought: the older totals plus one setting per item, and per window for food and streak freezes.
+      var bought = 0;
+      p.freezes = typeof set["pet:freezes"] === "number" ? set["pet:freezes"] : 0;
+      p.owned = Object.assign({}, p.owned); p.frozen = Object.assign({}, p.frozen);
+      SHOP.forEach(function (x) { if (set["pet:own:" + x[0]]) { p.owned[x[0]] = 1; bought += x[2]; } });
+      Object.keys(set).forEach(function (k) {
+        if (k.indexOf("pet:food:") === 0) bought += num(set[k]);
+        else if (k.indexOf("pet:fz:") === 0) { bought += FREEZE * num(set[k]); p.freezes += num(set[k]); }
+        else if (k.indexOf("pet:froze:") === 0 && set[k]) { p.frozen[k.slice(10)] = 1; p.freezes--; }
+      });
+      p.spent = Math.max(0, p.spent + bought - num(set["pet:off"]));
+      p.freezes = Math.max(0, Math.min(MAX_FREEZE, p.freezes));
       p.wear = Object.keys(p.wear).reduce(function (w, slot) { if (sold(p.wear[slot], slot)) w[slot] = p.wear[slot]; return w; }, {});
       return p;
     }
@@ -137,11 +151,24 @@
       Object.keys(changes).forEach(function (k) { set["pet:" + k] = changes[k]; });
       A.saveSettings();
     }
-    function takePet(p) { if (A.isObj(p) && (+p.spent || 0) > pet().spent) { var mine = pet(), ch = {}; Object.keys(mine).forEach(function (k) { if (typeof p[k] === typeof mine[k] && Array.isArray(p[k]) === Array.isArray(mine[k])) ch[k] = p[k]; }); setPet(ch); } }   // from an imported file: the pet that was used longer stays
+    function setSpent(n) {   // makes the seeds spent come to n without touching the single purchases
+      var set = A.settings(), now = pet().spent;
+      if (now > n) setPet({ off: num(set["pet:off"]) + now - n });
+      else if (now < n) setPet({ spent: num(set["pet:spent"]) + n - now });
+    }
+    function takePet(p) {   // from an imported file: the pet that was used longer stays
+      if (!A.isObj(p) || num(p.spent) <= pet().spent) return;
+      var mine = pet(), ch = {}, set = A.settings();
+      ["kind", "names", "wear", "room", "things", "fed", "fedAt", "level", "met"].forEach(function (k) { if (typeof p[k] === typeof mine[k] && Array.isArray(p[k]) === Array.isArray(mine[k])) ch[k] = p[k]; });
+      if (A.isObj(p.owned)) ch.owned = Object.assign({}, A.isObj(set["pet:owned"]) ? set["pet:owned"] : {}, p.owned);
+      if (A.isObj(p.frozen)) ch.frozen = Object.assign({}, A.isObj(set["pet:frozen"]) ? set["pet:frozen"] : {}, p.frozen);
+      ch.freezes = (typeof set["pet:freezes"] === "number" ? set["pet:freezes"] : 0) + num(p.freezes) - mine.freezes;
+      setPet(ch); setSpent(num(p.spent));
+    }
     function petName(p) { return typeof p.names[p.kind] === "string" && p.names[p.kind] || KINDS.filter(function (k) { return k[0] === p.kind; })[0][3]; }
     function seeds(t) {
       var p = pet();
-      if (p.spent > t.earned) { setPet({ spent: t.earned }); return 0; }   // progress was reset: start again from zero, not from a debt
+      if (p.spent > t.earned) { setSpent(t.earned); return 0; }   // progress was reset: start again from zero, not from a debt
       return t.earned - p.spent;
     }
     function fullness(p) { return Math.max(0, Math.min(100, p.fed - Math.max(0, Date.now() - p.fedAt) / 3600000 * 1.4)); }   // full to empty in three days
@@ -165,9 +192,9 @@
       if (!p.freezes) return;
       while (!active(t, d) && !p.frozen[d] && missed.length <= p.freezes) { missed.push(d); d = dayBefore(d); }
       if (!missed.length || missed.length > p.freezes || !(active(t, d) || p.frozen[d])) return;
-      var fz = Object.assign({}, p.frozen);
-      missed.forEach(function (x) { fz[x] = 1; });
-      setPet({ frozen: fz, freezes: p.freezes - missed.length });
+      var ch = {};
+      missed.forEach(function (x) { ch["froze:" + x] = 1; });
+      setPet(ch);
       A.toast("A streak freeze saved your streak" + (missed.length > 1 ? " (" + missed.length + " days)" : "") + ".");
     }
     function longest(t) {
@@ -556,7 +583,9 @@
       A.on("[data-food]", "click", function (e) {
         var f = FOOD.filter(function (x) { return x[0] === e.currentTarget.getAttribute("data-food"); })[0], q = pet();
         if (!pay(f[2])) return;
-        setPet({ spent: q.spent + f[2], fed: Math.min(100, fullness(q) + f[3]), fedAt: Date.now() });
+        var meal = { fed: Math.min(100, fullness(q) + f[3]), fedAt: Date.now() };
+        meal["food:" + WINDOW] = num(A.settings()["pet:food:" + WINDOW]) + f[2];
+        setPet(meal);
         A.playSound("landed"); again();
         var r = document.querySelector(".g-room"), bite = document.createElement("span");
         bite.className = "g-bite"; bite.innerHTML = I[f[0]]; r.appendChild(bite); r.classList.add("is-eating");
@@ -566,7 +595,7 @@
         if (e.detail > 1) return;   // a double click would put it on and take it off again
         var id = e.currentTarget.getAttribute("data-item"), x = SHOP.filter(function (s) { return s[0] === id; })[0], q = pet(), ch = {};
         if (!x) { setPet({ room: "study" }); return again(); }
-        if (!q.owned[id]) { if (!pay(x[2])) return; ch.owned = Object.assign({}, q.owned); ch.owned[id] = 1; ch.spent = q.spent + x[2]; A.playSound("paid"); }
+        if (!q.owned[id]) { if (!pay(x[2])) return; ch["own:" + id] = 1; A.playSound("paid"); }
         if (x[3] === "room") ch.room = q.room === id ? "study" : id;
         else if (x[3] === "thing") ch.things = q.things.indexOf(id) >= 0 ? q.things.filter(function (y) { return y !== id; }) : q.things.concat(id);
         else { ch.wear = Object.assign({}, q.wear); if (ch.wear[x[3]] === id) delete ch.wear[x[3]]; else ch.wear[x[3]] = id; }
@@ -574,7 +603,7 @@
         var btn = document.querySelector('[data-item="' + id + '"]'); if (btn) btn.focus({ preventScroll: true });
       });
       A.on("[data-kind]", "click", function (e) { setPet({ kind: e.currentTarget.getAttribute("data-kind") }); again(); });
-      A.on("#g-freeze", "click", function (e) { if (e.detail > 1) return; var q = pet(); if (q.freezes < MAX_FREEZE && pay(FREEZE)) { setPet({ freezes: q.freezes + 1, spent: q.spent + FREEZE }); again(); } });
+      A.on("#g-freeze", "click", function (e) { if (e.detail > 1) return; var q = pet(); if (q.freezes < MAX_FREEZE && pay(FREEZE)) { var ch = {}; ch["fz:" + WINDOW] = num(A.settings()["pet:fz:" + WINDOW]) + 1; setPet(ch); again(); } });
       if (celebrate) party();
     }
 

@@ -1,5 +1,9 @@
 # Changes
 
+## 1.6.2: pet purchases with two windows open
+- Two open windows no longer overwrite each other's pet purchases: both items are kept and every seed is charged once.
+- What the pet wears and how full it is still follow the window used last.
+
 ## 1.6.1: fixes from stress-testing the levels and the pet
 - Leaving a level after an answer and coming back no longer asks the same question again (a score could pass 100%).
 - Double clicks and a held Enter key no longer skip the explanation, or put a hat on and take it off again.
