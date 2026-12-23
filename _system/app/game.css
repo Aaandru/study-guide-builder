@@ -201,7 +201,7 @@ button.g-go:hover { background: #eef0ff; color: color-mix(in srgb, var(--hue) 82
 .g-pet-page { grid-template-columns: minmax(0, 1fr) 24rem; gap: 14px; }
 .g-pet-main { display: grid; gap: 14px; }
 .g-pet-card .g-room { min-height: 0; aspect-ratio: 16 / 9; }
-.g-pet-name { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: 16px 0; }
+.g-pet-name { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; margin: 16px 0; }
 .g-purse { display: inline-flex; align-items: center; gap: 5px; font-size: 15px; white-space: nowrap; }
 .g-purse b { font-size: 21px; }
 .g-belly { display: grid; gap: 7px; }
@@ -234,10 +234,10 @@ button.g-tile.is-used { background: color-mix(in srgb, var(--signal) 11%, var(--
   .g-path-page, .g-pet-page { grid-template-columns: minmax(0, 1fr); }
   .g-path-page .g-side { position: static; order: -1; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); }
   .g-path-page .g-crowns { display: none; }
-  .g-home-cols { grid-template-columns: 1fr; gap: 20px; }
+  .g-home-cols { grid-template-columns: minmax(0, 1fr); gap: 20px; }
 }
 @media (max-width: 720px) {
-  .g-home { grid-template-columns: 1fr; gap: 12px; }
+  .g-home { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .g-home .g-room { min-height: 200px; }
   .g-home-main { padding: 4px 6px 8px; }
   .g-here { width: 88px; left: calc(50% + 44px); top: -14px; }
@@ -250,6 +250,7 @@ button.g-tile.is-used { background: color-mix(in srgb, var(--signal) 11%, var(--
   .g-foods .g-price { margin-left: auto; }
   .g-stats div { min-width: 92px; }
 }
+@media (max-width: 400px) { .g-link { overflow-wrap: anywhere; } :has(> .g-chip) { flex-wrap: wrap; } .g-pet-name .ui-field { max-inline-size: none; } .wks { flex-wrap: wrap; } }
 @media (prefers-reduced-motion: reduce) {
   .pet *, .p-wheel, .g-start, .g-pop, .g-heart, .g-bite, .g-end-stars i, .g-end-crown, .g-card { animation: none !important; }
   .g-confetti { display: none; }

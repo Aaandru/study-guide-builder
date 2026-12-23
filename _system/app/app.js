@@ -312,6 +312,7 @@
   function replaceState(course, state) {
     var s = clean(state);
     delete s.settings; delete s.course; delete s.exported; delete s.pet;
+    GAME.forget();
     if (DESKTOP) {
       clearTimeout(_saveTimers[course]); delete _dirtyCourses[course]; _events[course] = [];
       DESKTOP.states[course] = s; SAVED[course] = JSON.stringify(s);

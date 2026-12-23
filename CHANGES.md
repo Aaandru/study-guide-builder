@@ -1,5 +1,14 @@
 # Changes
 
+## 1.6.1: fixes from stress-testing the levels and the pet
+- Leaving a level after an answer and coming back no longer asks the same question again (a score could pass 100%).
+- Double clicks and a held Enter key no longer skip the explanation, or put a hat on and take it off again.
+- Damaged settings or progress no longer leave the app blank: only the damaged part starts from its default.
+- The first points of a new student no longer show a "Level 1" message. Two level-ups in a row name every new pet.
+- "Continue" skips flashcards when today's new cards are used up. After a reset, a half-finished level starts again.
+- From the fourth timed test of a day on, a test gives 5 bonus XP, so tiny tests are no shortcut.
+- A computer clock that was set back no longer overfeeds the pet. The pages fit very small phones.
+
 ## 1.6: the desktop app installs itself on every computer
 - Windows, Mac and Linux now all get the desktop app, not the browser version. `guide.py desktop-build`, or the first export,
   installs what it needs inside the kit's folder and builds `Study Hub.exe`, `Study Hub.app` or, on Linux, an app menu entry.

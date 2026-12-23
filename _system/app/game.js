@@ -24,6 +24,9 @@
   var FREEZE = 60, MAX_FREEZE = 2;
   var HUES = ["#2230e0", "#0b8276", "#7a3fd0", "#c2410c", "#b0246a"];
 
+  // A saved number, whatever a damaged or hand-edited file holds.
+  function num(x) { x = typeof x === "number" ? x : 0; return x > 0 ? Math.min(x, 1e6) : 0; }
+
   // ---------- points ----------
   // `before` is how often the same thing was already done that day, so repeating one question is not a way to collect points.
   function worth(kind, ok, before) {
@@ -36,7 +39,7 @@
     return 0;
   }
   function addTo(day, kind, ok, xp) {
-    function plus(k, n) { if (n) day[k] = (day[k] || 0) + n; }
+    function plus(k, n) { if (n) day[k] = num(day[k]) + n; }
     plus("xp", xp);
     if (kind === "mcq" || kind === "drill") { plus("n", 1); if (ok) plus("right", 1); }
     if (kind === "recall") plus("cards", 1);
@@ -51,7 +54,7 @@
   function daysFromLog(log) {
     var days = {}, seen = {};
     (log || []).forEach(function (e) {
-      if (!e || !e.t) return;
+      if (!e || !(Math.abs(e.t) < 8e15)) return;
       var d = keyOf(e.t), k = d + "|" + e.kind + "|" + e.id, before = seen[k] || 0;
       seen[k] = before + 1;
       addTo(days[d] = days[d] || {}, e.kind, !!e.ok, worth(e.kind, !!e.ok, before));
@@ -96,10 +99,10 @@
         Object.keys(days).forEach(function (d) {
           var from = days[d], to = t.days[d] = t.days[d] || {};
           if (!A.isObj(from)) return;
-          Object.keys(from).forEach(function (k) { to[k] = k === "best" ? Math.max(to[k] || 0, +from[k] || 0) : (to[k] || 0) + (+from[k] || 0); });
+          Object.keys(from).forEach(function (k) { to[k] = k === "best" ? Math.max(to[k] || 0, num(from[k])) : (to[k] || 0) + num(from[k]); });
         });
-        Object.keys(s.awards || {}).forEach(function (id) { t.awards[id] = 1; t.given += +(s.awards[id] || {}).seeds || 0; });
-        Object.keys(s.path || {}).forEach(function (id) { if (/:boss$/.test(id)) { if (s.path[id].best >= PASS) t.bosses++; } else t.levels++; });
+        Object.keys(s.awards || {}).forEach(function (id) { t.awards[id] = 1; t.given += num((s.awards[id] || {}).seeds); });
+        Object.keys(s.path || {}).forEach(function (id) { if (/:boss$/.test(id)) { if ((s.path[id] || {}).best >= PASS) t.bosses++; } else t.levels++; });
         Object.keys(s.completedUnits || {}).forEach(function (u) { if (s.completedUnits[u]) t.read++; });
       });
       Object.keys(t.days).forEach(function (d) {
@@ -117,8 +120,15 @@
     // ---------- the pet, saved with the settings ----------
     function pet() {
       var p = { kind: "hamster", names: {}, owned: {}, wear: {}, room: "study", things: [], fed: 70, fedAt: Date.now(), spent: 0, freezes: 0, frozen: {}, level: 0, met: false }, set = A.settings();
-      Object.keys(p).forEach(function (k) { if (set["pet:" + k] !== undefined) p[k] = set["pet:" + k]; });
-      if (!P.kinds.some(function (k) { return k === p.kind; })) p.kind = "hamster";
+      Object.keys(p).forEach(function (k) {   // a damaged part starts from its default
+        var v = set["pet:" + k], d = p[k];
+        if (typeof d === "number" ? typeof v === "number" && v >= 0 : Array.isArray(d) ? Array.isArray(v) : typeof d === "object" ? A.isObj(v) : typeof v === typeof d) p[k] = v;
+      });
+      function sold(id, slot) { return SHOP.some(function (x) { return x[0] === id && x[3] === slot; }); }
+      if (P.kinds.indexOf(p.kind) < 0) p.kind = "hamster";
+      if (!sold(p.room, "room")) p.room = "study";
+      p.things = p.things.filter(function (id) { return sold(id, "thing"); });
+      p.wear = Object.keys(p.wear).reduce(function (w, slot) { if (sold(p.wear[slot], slot)) w[slot] = p.wear[slot]; return w; }, {});
       return p;
     }
     // Each part is a setting of its own ("pet:wear", "pet:spent" …), so a second open window cannot undo what this one saved.
@@ -128,13 +138,13 @@
       A.saveSettings();
     }
     function takePet(p) { if (A.isObj(p) && (+p.spent || 0) > pet().spent) { var mine = pet(), ch = {}; Object.keys(mine).forEach(function (k) { if (typeof p[k] === typeof mine[k] && Array.isArray(p[k]) === Array.isArray(mine[k])) ch[k] = p[k]; }); setPet(ch); } }   // from an imported file: the pet that was used longer stays
-    function petName(p) { return p.names[p.kind] || KINDS.filter(function (k) { return k[0] === p.kind; })[0][3]; }
+    function petName(p) { return typeof p.names[p.kind] === "string" && p.names[p.kind] || KINDS.filter(function (k) { return k[0] === p.kind; })[0][3]; }
     function seeds(t) {
       var p = pet();
       if (p.spent > t.earned) { setPet({ spent: t.earned }); return 0; }   // progress was reset: start again from zero, not from a debt
       return t.earned - p.spent;
     }
-    function fullness(p) { return Math.max(0, Math.min(100, p.fed - (Date.now() - p.fedAt) / 3600000 * 1.4)); }   // full to empty in three days
+    function fullness(p) { return Math.max(0, Math.min(100, p.fed - Math.max(0, Date.now() - p.fedAt) / 3600000 * 1.4)); }   // full to empty in three days
     function mood(t, p) {
       var h = new Date().getHours();
       if (fullness(p) < 25) return "hungry";
@@ -174,7 +184,7 @@
     // ---------- three quests a day ----------
     function questList() {
       var s = A.settings().quests, day = A.today();
-      if (s && s.day === day && Array.isArray(s.list)) return s.list;
+      if (s && s.day === day && Array.isArray(s.list) && s.list.length === 3 && s.list.every(function (q) { return Array.isArray(q) && questText(q) && q[1] > 0 && q[2] > 0; })) return [["xp", goal(), 10]].concat(s.list.slice(1));   // the first one follows the daily goal
       var due = 0, seed = day.split("-").reduce(function (a, x) { return a * 31 + +x; }, 7);
       A.eachCourse(function () { due += A.dueCards().length; });
       var second = [["right", 8, 12], ["levels", 2, 15]], third = [["best", 5, 15], ["perfect", 1, 20], ["tests", 1, 20], ["talks", 1, 20]];
@@ -198,6 +208,7 @@
     function wireQuests(redraw) {
       A.on("[data-quest]", "click", function (e) {
         var i = +e.currentTarget.getAttribute("data-quest"), q = questList()[i];
+        if ((totals().today[q[0]] || 0) < q[1]) return redraw();   // the page was left open past midnight: these are new quests
         if (give("quest:" + A.today() + ":" + i, q[2], true)) { A.save(); A.playSound("paid"); A.toast("+" + q[2] + " seeds"); }
         redraw();
       });
@@ -236,13 +247,13 @@
       for (var i = log.length - 2; i >= 0 && keyOf(log[i].t) === keyOf(ev.t); i--) if (log[i].kind === ev.kind && log[i].id === ev.id) before++;
       var xp = worth(ev.kind, !!ev.ok, before), row = todayRow();
       addTo(row, ev.kind, !!ev.ok, xp);
-      if (ev.kind === "mcq" || ev.kind === "drill") { combo = ev.ok ? combo + 1 : 0; if (combo > (row.best || 0)) row.best = combo; }
+      if (ev.kind === "mcq" || ev.kind === "drill") { combo = ev.ok ? combo + 1 : 0; if (combo > num(row.best)) row.best = combo; }
       earned(xp);
     }
-    function bonus(xp, counter) { var row = todayRow(); row.xp = (row.xp || 0) + xp; if (counter) row[counter] = (row[counter] || 0) + 1; earned(xp); }
+    function bonus(xp, counter) { var row = todayRow(); row.xp = num(row.xp) + xp; if (counter) row[counter] = num(row[counter]) + 1; earned(xp); }
     function onTest(answered, total, ok) {   // a finished timed test, also before app.js saves
       if (answered * 2 < total) return;
-      bonus(ok === total ? 25 : 15, "tests");
+      bonus(num(todayRow().tests) >= 3 ? 5 : ok === total ? 25 : 15, "tests");   // from the fourth test of a day only a little, so tiny tests are no shortcut
     }
     function onRead(unitId) { if (give("read:" + unitId, 5)) bonus(15); }
     function earned(xp) {
@@ -254,15 +265,16 @@
       var t = totals(), p = pet(), xp = gained, badges = newBadges(t);
       gained = 0;
       if (badges.length) { A.save(); t = totals(); }
+      if (!p.level) { setPet({ level: levelOf(Math.max(0, t.xp - xp)) }); p = pet(); }   // first points ever: only what is new from here on is a level-up
       if (!on()) { if (t.level > p.level) setPet({ level: t.level }); return; }
       if (xp) pop(xp);
       badges.forEach(function (b) { A.toast("New badge: " + b[1] + ". +25 seeds"); });
       if ((t.today.xp || 0) >= goal() && (t.today.xp || 0) - xp < goal()) A.toast("Daily goal reached. " + petName(p) + " is proud of you!");
       if (t.level > p.level) {
         setPet({ level: t.level });
-        celebrate = { level: t.level, from: Math.max(1, p.level) };
+        celebrate = { level: t.level, from: celebrate ? celebrate.from : p.level };
         if (lesson && lesson.over || /^(#home|#path|#pet)?$/.test(location.hash)) party();
-        else A.toast("Level " + t.level + "! You earned 20 seeds.");
+        else A.toast("Level " + t.level + "! You earned " + 20 * (t.level - p.level) + " seeds.");
       }
       header();
     }
@@ -359,23 +371,24 @@
       out.push({ key: "read", icon: "book", name: "Read the chapter", text: "Read the notes, then press Mark Chapter Complete.", xp: 15, done: !!(s.completedUnits || {})[u.id], go: function () { location.hash = "#track/" + encodeURIComponent(u.id); } });
       for (var k = 0; k < n; k++) (function (k) {
         var part = qs.slice(Math.round(k * qs.length / n), Math.round((k + 1) * qs.length / n)), id = u.id + ":L" + (k + 1), got = s.path[id];
-        var known = part.every(A.isMastered), best = got ? got.best : known ? 100 : 0;
+        var known = part.every(A.isMastered), best = known ? 100 : got ? num(got.best) : 0;
         out.push({ key: "L" + (k + 1), icon: "star", name: "Level " + (k + 1), text: part.length + (part.length === 1 ? " question" : " questions") + (part.every(function (q) { return q.kind !== "mcq"; }) ? " with numbers" : "") + ". What you miss comes back at the end.",
           xp: part.length * 10 + 10, done: !!got || known, stars: got || known ? (best >= 100 ? 3 : best >= 70 ? 2 : 1) : 0, items: part, go: function () { play(u, "L" + (k + 1)); } });
-        if (k === 0 && cards.length) out.push({ key: "cards", icon: "cards", name: "Flashcards", text: cards.length + " cards. Done when you have seen each one once.", xp: cards.length * 2, done: cards.every(function (c) { return s.cards[c.id]; }), go: function () { location.hash = "#recall/" + encodeURIComponent(u.id); } });
+        var seen = cards.every(function (c) { return s.cards[c.id]; }), wait = k === 0 && !seen && !A.dueCards(u.id).length;
+        if (k === 0 && cards.length) out.push({ key: "cards", icon: "cards", name: "Flashcards", text: cards.length + (cards.length === 1 ? " card" : " cards") + (seen || !wait ? ". Done when you have seen each one once." : ". You have had today's new cards, the rest come tomorrow."), xp: cards.length * 2, done: seen, wait: wait, go: function () { location.hash = "#recall/" + encodeURIComponent(u.id); } });
       })(k);
       if (talks.length) out.push({ key: "talk", icon: "talk", name: "Explain it", text: "Teach one idea to a confused student.", xp: 20, done: talks.some(function (q) { return s.feynman[q.id]; }),
         go: function () { A.explain(talks.slice().sort(function (a, b) { return ((s.feynman[a.id] || {}).best || 0) - ((s.feynman[b.id] || {}).best || 0); })[0]); } });
       if (qs.length >= 4) {
         var boss = s.path[u.id + ":boss"];
-        out.push({ key: "boss", icon: "crown", name: "Chapter crown", text: Math.min(8, qs.length) + " of the hardest questions, one try each. " + PASS + "% wins the crown." + (boss ? " Your best: " + boss.best + "%." : ""), xp: 25 + 10 * Math.min(8, qs.length), done: !!boss && boss.best >= PASS, items: qs, go: function () { play(u, "boss"); } });
+        out.push({ key: "boss", icon: "crown", name: "Chapter crown", text: Math.min(8, qs.length) + " of the hardest questions, one try each. " + PASS + "% wins the crown." + (boss ? " Your best: " + num(boss.best) + "%." : ""), xp: 25 + 10 * Math.min(8, qs.length), done: !!boss && boss.best >= PASS, items: qs, go: function () { play(u, "boss"); } });
       }
       return out;
     }
     function play(u, key) { lesson = null; var hash = "#lesson/" + encodeURIComponent(u.id) + "/" + key; if (location.hash === hash) A.route(); else location.hash = hash; }
-    function nextStep() {   // the first thing in the course that is not done
+    function nextStep() {   // the first thing in the course that is not done and can be done today
       var units = A.course().units;
-      for (var i = 0; i < units.length; i++) { var n = nodesOf(units[i]).filter(function (x) { return !x.done; })[0]; if (n) return { unit: units[i], node: n }; }
+      for (var i = 0; i < units.length; i++) { var n = nodesOf(units[i]).filter(function (x) { return !x.done && !x.wait; })[0]; if (n) return { unit: units[i], node: n }; }
       return null;
     }
 
@@ -395,7 +408,7 @@
               '<div class="g-card" hidden><strong>' + esc(n.name) + "</strong><p>" + esc(n.text) + '</p><button type="button" class="g-go" data-go="' + esc(id) + '">' + (n.done ? "Do it again" : now ? "Start" : "Jump here") + (n.done ? "" : " · up to " + n.xp + " XP") + "</button></div></li>";
           }).join("") + "</ol></section>";
       }).join("");
-      A.h('<div class="g-path-page"><div class="g-map"><h1 class="g-title">Levels</h1><p class="g-sub">' + (here ? "Next: " + esc(here.unit.id + ", " + here.node.name.toLowerCase()) + ". You can also jump ahead to any level." : "Every level in this course is done. Go for three stars everywhere.") + "</p>" + body + "</div>" +
+      A.h('<div class="g-path-page"><div class="g-map"><h1 class="g-title">Levels</h1><p class="g-sub">' + (here ? "Next: " + esc(here.unit.id + ", " + here.node.name.toLowerCase()) + ". You can also jump ahead to any level." : D.units.some(function (u) { return nodesOf(u).some(function (n) { return n.wait; }); }) ? "All done for today. The flashcards that are left come tomorrow." : "Every level in this course is done. Go for three stars everywhere.") + "</p>" + body + "</div>" +
         '<aside class="g-side"><div class="card">' + levelHtml(t) + weekHtml(t) + '</div><div class="card"><h3>Today\'s quests</h3>' + questsHtml(t) + '</div><div class="card g-crowns"><span class="g-crown-big">' + I.crown + "</span><div><strong>" + crowns + " of " + D.units.length + "</strong><p>chapter crowns in this course</p></div></div></aside></div>");
       function find(id) {
         var i = id.lastIndexOf("/"), u = D.units.filter(function (x) { return x.id === id.slice(0, i); })[0];
@@ -424,8 +437,8 @@
       if (!lesson || lesson.id !== id || lesson.over) {
         var qs = node.items;
         if (key === "boss") qs = A.shuffle(A.shuffle(qs).sort(function (a, b) { return (b.difficulty || 2) - (a.difficulty || 2); }).slice(0, 8));
-        lesson = { id: id, unit: u, key: key, name: node.name, boss: key === "boss", queue: qs.map(entry), total: qs.length, at: 0, ok: 0, run: 0, xp: totals().xp, level: totals().level, checked: null };
-      }
+        lesson = { id: id, unit: u, key: key, name: node.name, boss: key === "boss", queue: qs.map(entry), total: qs.length, at: 0, ok: 0, run: 0, xp: totals().xp, checked: null };
+      } else if (lesson.checked !== null) return next();   // left after the answer was checked: carry on with the next question
       draw();
     }
     function entry(q) { return { q: q, order: q.kind === "mcq" ? A.shuffle(q.options.map(function (_, i) { return i; })) : null, fresh: q.kind === "mcq" ? null : A.varyDrill(q) }; }
@@ -438,10 +451,11 @@
           : '<div class="g-ask">' + A.md(A.drillText(q, e.fresh)) + A.drillInputs(e.fresh) + '</div><div class="row"><input type="text" inputmode="decimal" id="g-num" placeholder="Your answer" autocomplete="off"></div>') +
         '<div id="g-fb" aria-live="polite"></div></article><div class="g-foot" id="g-foot"><div class="g-foot-in"><div class="g-foot-pet">' + P.pet(p.kind, "ok", p.wear) + '</div><p id="g-msg">' + (e.retry ? "Let's fix this one." : L.at ? "" : "You've got this.") + '</p><button type="button" class="btn-primary" id="g-check">Check</button></div></div></div>');
       L.checked = null;
-      A.on("#g-check", "click", function () { if (L.checked === null) check(); else next(); });
-      A.on("#g-num", "keydown", function (ev) { if (ev.key === "Enter") { ev.preventDefault(); ev.stopPropagation(); if (L.checked === null) check(); else next(); } });
+      A.on("#g-check", "click", function (ev) { if (ev.detail > 1) return; if (L.checked === null) check(); else next(); });
+      A.on("#g-num", "keydown", function (ev) { if (ev.key === "Enter") { ev.preventDefault(); ev.stopPropagation(); if (ev.repeat) return; if (L.checked === null) check(); else next(); } });
       A.keys(function (ev) {
         var k = "1234".indexOf(ev.key);
+        if (ev.key === "Enter" && ev.repeat) return ev.preventDefault();   // a key held down does not skip the explanation
         if (ev.key === "Enter") { if (document.activeElement && document.activeElement.id === "g-check") return; ev.preventDefault(); if (L.checked === null) check(); else next(); }
         else if (mcq && L.checked === null && ev.key.length === 1 && k >= 0 && e.order[k] !== undefined) { ev.preventDefault(); document.querySelector('.g-lesson input[value="' + e.order[k] + '"]').click(); }
       });
@@ -490,10 +504,10 @@
     function next() { var L = lesson; L.at++; if (L.at < L.queue.length) draw(); else finish(); }
     function finish() {
       var L = lesson, s = A.state(), id = L.unit.id + ":" + L.key, score = Math.round(100 * L.ok / L.total), old = s.path[id], won = !L.boss || score >= PASS, got = 0;
-      s.path[id] = { best: Math.max(score, old ? old.best : 0), attempts: (old ? old.attempts : 0) + 1, last: Date.now() };
+      s.path[id] = { best: Math.max(score, old ? num(old.best) : 0), attempts: (old ? num(old.attempts) : 0) + 1, last: Date.now() };
       if (won && give("level:" + id, L.boss ? 30 : 5)) { got = L.boss ? 30 : 5; bonus(L.boss ? 25 : 10, "levels"); }
       else bonus(won ? 5 : 0, won ? "levels" : "");
-      if (score === 100 && !L.boss) { var row = todayRow(); row.perfect = (row.perfect || 0) + 1; }
+      if (score === 100 && !L.boss) { var row = todayRow(); row.perfect = num(row.perfect) + 1; }
       A.save();
       L.over = true;
       if (!on()) { location.hash = "#home"; return; }
@@ -502,7 +516,7 @@
       A.h('<div class="g-end"><div class="g-end-pet">' + P.pet(p.kind, won ? "cheer" : "oops", p.wear) + "</div><h1>" + (L.boss ? (won ? "The crown is yours!" : "So close") : score === 100 ? "Perfect level!" : "Level done!") + "</h1>" +
         (L.boss ? '<p class="g-end-crown ' + (won ? "is-won" : "") + '">' + I.crown + "</p>" + (won ? "" : "<p>You need " + PASS + "% for the crown. Practise the levels you find hard, then try again.</p>")
           : '<p class="g-end-stars" aria-label="' + stars + ' of 3 stars">' + [1, 2, 3].map(function (k) { return '<i class="' + (k <= stars ? "on" : "") + '">' + I.star + "</i>"; }).join("") + "</p>") +
-        '<div class="g-stats"><div><strong>+' + (t.xp - L.xp) + "</strong><span>XP</span></div><div><strong>" + score + "%</strong><span>right first time</span></div><div><strong>" + streak(t) + "</strong><span>day streak</span></div>" + (got ? "<div><strong>+" + got + "</strong><span>seeds</span></div>" : "") + "</div>" + weekHtml(t) +
+        '<div class="g-stats"><div><strong>+' + Math.max(0, t.xp - L.xp) + "</strong><span>XP</span></div><div><strong>" + score + "%</strong><span>right first time</span></div><div><strong>" + streak(t) + "</strong><span>day streak</span></div>" + (got ? "<div><strong>+" + got + "</strong><span>seeds</span></div>" : "") + "</div>" + weekHtml(t) +
         '<div class="row g-end-row">' + (L.boss && !won ? '<button type="button" class="btn-primary" id="g-next">Try again</button>' : n ? '<button type="button" class="btn-primary" id="g-next">Next: ' + esc(n.unit.id + ", " + n.node.name.toLowerCase()) + "</button>" : "") + '<button type="button" id="g-map">Back to the levels</button></div></div>');
       if (won) { confetti(document.querySelector(".g-end")); A.playSound("paid"); }
       A.on("#g-next", "click", function () { if (L.boss && !won) play(L.unit, "boss"); else n.node.go(); });
@@ -549,6 +563,7 @@
         setTimeout(function () { bite.remove(); r.classList.remove("is-eating"); }, 1700);
       });
       A.on("[data-item]", "click", function (e) {
+        if (e.detail > 1) return;   // a double click would put it on and take it off again
         var id = e.currentTarget.getAttribute("data-item"), x = SHOP.filter(function (s) { return s[0] === id; })[0], q = pet(), ch = {};
         if (!x) { setPet({ room: "study" }); return again(); }
         if (!q.owned[id]) { if (!pay(x[2])) return; ch.owned = Object.assign({}, q.owned); ch.owned[id] = 1; ch.spent = q.spent + x[2]; A.playSound("paid"); }
@@ -559,7 +574,7 @@
         var btn = document.querySelector('[data-item="' + id + '"]'); if (btn) btn.focus({ preventScroll: true });
       });
       A.on("[data-kind]", "click", function (e) { setPet({ kind: e.currentTarget.getAttribute("data-kind") }); again(); });
-      A.on("#g-freeze", "click", function () { var q = pet(); if (q.freezes < MAX_FREEZE && pay(FREEZE)) { setPet({ freezes: q.freezes + 1, spent: q.spent + FREEZE }); again(); } });
+      A.on("#g-freeze", "click", function (e) { if (e.detail > 1) return; var q = pet(); if (q.freezes < MAX_FREEZE && pay(FREEZE)) { setPet({ freezes: q.freezes + 1, spent: q.spent + FREEZE }); again(); } });
       if (celebrate) party();
     }
 
@@ -603,7 +618,9 @@
       A.on('[name="g-goal"]', "change", function (e) { A.setSaved("goal", +e.target.value); });
     }
 
-    return { pet: pet, takePet: takePet, onEvent: onEvent, onTest: onTest, onRead: onRead, header: header, homeCard: homeCard, wireHome: wireHome, settingsCard: settingsCard, wireSettings: wireSettings, views: { path: pathView, lesson: lessonView, pet: petView } };
+    function forget() { lesson = null; celebrate = null; combo = 0; }   // the progress was replaced: a half-finished level belongs to the old one
+
+    return { forget: forget, pet: pet, takePet: takePet, onEvent: onEvent, onTest: onTest, onRead: onRead, header: header, homeCard: homeCard, wireHome: wireHome, settingsCard: settingsCard, wireSettings: wireSettings, views: { path: pathView, lesson: lessonView, pet: petView } };
   }
 
   window.StudyGame = { start: start, daysFromLog: daysFromLog };
