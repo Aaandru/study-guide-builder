@@ -66,11 +66,13 @@ serve       runs a local HTTP server (127.0.0.1); add --app to open a standalone
 Exit code 1 when validate finds errors or the PDF is over 100 pages.
 """
 import argparse
+import ast
 import base64
 import datetime
 import hashlib
 import html
 import json
+import math
 import os
 import re
 import shutil
@@ -1370,13 +1372,21 @@ def make_mac_launcher(app: Path, course: str) -> bool:
 
 def make_linux_launcher(path: Path, name: str, course: str = "") -> bool:
     """A .desktop file that opens the app in its own window (Chrome, Edge or Chromium without the browser's bars)."""
-    def quoted(x) -> str:       # the quoting rules of the desktop entry format
-        return '"' + re.sub(r'(["`$\\])', r"\\\1", str(x)).replace("\\", "\\\\").replace("%", "%%") + '"'
+    def text(x) -> str:         # a line break would start an entry of its own
+        return re.sub(r"[\x00-\x1f\x7f]+", " ", str(x))
+
+    # The desktop entry format unescapes twice, first the line and then the quoted argument: a backslash is written as four
+    # and a dollar sign gets two in front (its section "The Exec key" asks for exactly that).
+    def quoted(x) -> str:
+        return '"' + re.sub(r'(["`$\\])', r"\\\1", text(x)).replace("\\", "\\\\").replace("%", "%%") + '"'
+
+    def plain(x) -> str:
+        return text(x).replace("\\", "\\\\")
     cmd = [sys.executable, DESKTOP_DIR / "app_host.py"] + (["--course", course] if course else [])
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"[Desktop Entry]\nType=Application\nName={name}\nExec={' '.join(quoted(x) for x in cmd)}\n"
-                        f"Icon={DESKTOP_DIR / 'app_icon.ico'}\nTerminal=false\nCategories=Education;\n", encoding="utf-8")
+        path.write_text(f"[Desktop Entry]\nType=Application\nName={plain(name)}\nExec={' '.join(quoted(x) for x in cmd)}\n"
+                        f"Icon={plain(DESKTOP_DIR / 'app_icon.ico')}\nTerminal=false\nCategories=Education;\n", encoding="utf-8")
         path.chmod(0o755)
         return True
     except OSError:
@@ -1848,28 +1858,73 @@ def item_flaws(q) -> list:
     return out
 
 
-SAFE_MATH = {"sum": "sum", "exp": "math.exp", "log": "math.log", "ln": "math.log", "sqrt": "math.sqrt", "abs": "abs",
-             "pow": "pow", "min": "min", "max": "max", "round": "round"}
+def _round(x, digits=0):
+    return round(x, int(digits))
+
+
+def _items(args):
+    return args[0] if len(args) == 1 and isinstance(args[0], list) else args
+
+
+# name: (function, how many numbers it takes at most; None: any number of them, or one list)
+SAFE_MATH = {"exp": (math.exp, 1), "sqrt": (math.sqrt, 1), "abs": (abs, 1), "ln": (math.log, 1), "log": (math.log, 2),
+             "pow": (lambda x, y: x ** y, 2), "round": (_round, 2),
+             "min": (lambda *a: min(_items(a)), None), "max": (lambda *a: max(_items(a)), None), "sum": (lambda *a: sum(_items(a)), None)}
 
 
 def eval_expr(expr: str, values: dict) -> float:
-    """Evaluate a drill formula written in the shared JS/Python subset: + - * / ** ( ),
-    numbers, input names and exp, log, ln, sqrt, abs, pow, min, max, round, sum."""
-    import math
-    if not re.fullmatch(r"[\w\s.+\-*/(),\[\]]*", expr):
+    """Evaluate a drill formula: + - * / ** ( ) [ ], numbers, input names and exp, log, ln, sqrt, abs, pow, min, max,
+    round, sum. It is worked out step by step and never run as Python. Keep in step with evalExpr in _system/app/app.js."""
+    if len(expr) > 1000 or not re.fullmatch(r"[\w\s.+\-*/(),\[\]]*", expr) or re.search(r"(?<!\w)\d+[A-DF-Za-df-z_]", expr):
         raise ValueError("only + - * / ** ( ) [ ] , numbers, input names and math functions are allowed")
-    names = set(re.findall(r"[A-Za-z_]\w*", expr))
-    unknown = names - set(values) - set(SAFE_MATH)
-    if unknown:
-        raise ValueError("unknown names: " + ", ".join(sorted(unknown)))
-    def _sum(*args):
-        if len(args) == 1 and isinstance(args[0], (list, tuple)):
-            return sum(args[0])
-        return sum(args)
-    env = {"math": math, "abs": abs, "pow": pow, "min": min, "max": max, "round": round, "sum": _sum}
-    env.update({k: float(v) if isinstance(v, (int, float)) else v for k, v in values.items()})
-    py = re.sub(r"\b(exp|log|ln|sqrt)\b(?=\s*\()", lambda m: SAFE_MATH[m.group(1)], expr)
-    return float(eval(py, {"__builtins__": {}}, env))
+
+    def number(x) -> float:
+        if isinstance(x, bool) or not isinstance(x, (int, float)):
+            raise ValueError("a number is missing")
+        return float(x)
+
+    def work(n):
+        if isinstance(n, ast.Constant):
+            return number(n.value)
+        if isinstance(n, ast.Name):
+            if n.id not in values:
+                raise ValueError(f"unknown names: {n.id}")
+            v = values[n.id]
+            return [number(x) for x in v] if isinstance(v, list) else number(v)
+        if isinstance(n, ast.List):
+            return [number(work(x)) for x in n.elts]
+        if isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.USub, ast.UAdd)):
+            x = number(work(n.operand))
+            return -x if isinstance(n.op, ast.USub) else x
+        if isinstance(n, ast.BinOp):
+            x, y = number(work(n.left)), number(work(n.right))
+            if isinstance(n.op, ast.Add):
+                return x + y
+            if isinstance(n.op, ast.Sub):
+                return x - y
+            if isinstance(n.op, ast.Mult):
+                return x * y
+            if isinstance(n.op, ast.Div):
+                return x / y
+            if isinstance(n.op, ast.Pow):
+                return number(x ** y)
+        if isinstance(n, ast.Subscript):
+            x, i = work(n.value), number(work(n.slice))
+            if isinstance(x, list) and i == int(i):
+                return x[int(i)]
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in SAFE_MATH and not n.keywords:
+            fn, most = SAFE_MATH[n.func.id]
+            args = [work(x) for x in n.args]
+            if args and (most is None or (len(args) <= most and all(isinstance(x, float) for x in args))):
+                return number(fn(*args))
+            raise ValueError(f"wrong use of {n.func.id}")
+        raise ValueError("only + - * / ** ( ) [ ] , numbers, input names and math functions are allowed")
+
+    try:
+        tree = ast.parse(expr.strip(), mode="eval")
+    except (SyntaxError, MemoryError, RecursionError):
+        raise ValueError("not a complete formula") from None
+    return number(work(tree.body))
 
 
 def check_numeric_expr(num) -> list:
@@ -3028,7 +3083,7 @@ def copy_app_shell(dest: Path) -> None:
 
 def script_json(obj) -> str:
     """JSON that is safe to put inside a <script> element."""
-    return json.dumps(obj, ensure_ascii=False).replace("</", "<\\/")
+    return json.dumps(obj, ensure_ascii=False).replace("<", "\\u003c")
 
 
 # ---------- PDF ----------
@@ -3086,10 +3141,12 @@ def cmd_pdf(course_dir: Path, md_path: Path = None, out: Path = None, title: str
     copy_assets(build)
     shutil.copy2(SYSTEM_DIR / "pdf" / "print.css", build / "assets" / "print.css")
     lang = plan.get("language", "en")
+    if not re.fullmatch(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*", str(lang)):
+        lang = "en"
     page_html = (SYSTEM_DIR / "pdf" / "print.html").read_text(encoding="utf-8")
     page_html = (page_html.replace("__LANG__", lang)
                 .replace("__MODE__", mode).replace("__SCALE__", str(scale))
-                .replace("__TITLE__", title or f"{course} - Study Guide")
+                .replace("__TITLE__", html.escape(title or f"{course} - Study Guide"))
                 .replace("__MARKDOWN_JSON__", script_json(read_text(md_path))))
     page = build / "print.html"
     page.write_text(page_html, encoding="utf-8")
@@ -3179,8 +3236,22 @@ def course_app_data(course_dir: Path) -> dict:
     }
 
 
+# What a page of the app may do, whatever a course's text holds: run only its own scripts, and talk only to the AI
+# providers (keep in step with askAI in _system/app/app.js) and to Study Hub on this computer.
+APP_POLICY = ("default-src 'none'; script-src {scripts}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; "
+              "connect-src https://generativelanguage.googleapis.com https://api.openai.com https://api.anthropic.com "
+              "http://127.0.0.1:47615; base-uri 'none'; form-action 'none'")
+
+
 def write_one_file_app(app: Path, out: Path) -> None:
     """The same app as a single HTML file (styles, scripts and fonts inside), for a phone or to send on its own."""
+    marks = []
+
+    def script(m):
+        text = (app / m.group(1)).read_text(encoding="utf-8").replace("</script", "<\\/script")
+        marks.append("'sha256-" + base64.b64encode(hashlib.sha256(text.encode("utf-8")).digest()).decode() + "'")
+        return "<script>" + text + "</script>"
+
     def css(m):
         p = app / m.group(1)
         text = re.sub(r',url\([^)]*\.(?:woff|ttf)\) format\("[a-z]+"\)', "", p.read_text(encoding="utf-8"))
@@ -3189,8 +3260,9 @@ def write_one_file_app(app: Path, out: Path) -> None:
         return "<style>" + text + "</style>"
     page_html = (app / "index.html").read_text(encoding="utf-8")
     page_html = re.sub(r'<link rel="stylesheet" href="([^"]+)">', css, page_html)
-    page_html = re.sub(r'<script src="([^"]+)"></script>', lambda m: "<script>"
-                  + (app / m.group(1)).read_text(encoding="utf-8").replace("</script", "<\\/script") + "</script>", page_html)
+    page_html = re.sub(r'<script src="([^"]+)"></script>', script, page_html)
+    page_html = page_html.replace('<meta charset="utf-8">', '<meta charset="utf-8">\n  <meta http-equiv="Content-Security-Policy" content="'
+                                  + APP_POLICY.format(scripts=" ".join(marks)) + '">', 1)
     out.write_text(page_html, encoding="utf-8")
 
 
@@ -3271,11 +3343,31 @@ def cmd_serve(_course_dir=None, extra=()) -> int:
         elif Path(a).is_dir():
             target_course = Path(a).resolve()
 
+    # Only the built apps are given out: their page, data.js and assets. Never the course files, the database or a list of files.
+    app_file = re.compile(r"/(?:_hub|Courses/[^/]+/_guide/app)/(?:index\.html|data\.js|assets/[^\x00]+)")
+
     class LocalOnly(http.server.SimpleHTTPRequestHandler):
         def send_head(self):
             if self.headers.get("Host", "").split(":")[0] not in ("127.0.0.1", "localhost"):
                 return self.send_error(403)
+            path = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
+            if path == "/" and urls:
+                self.send_response(302)
+                self.send_header("Location", urls[0][1][len(base):])
+                self.send_header("Content-Length", "0")
+                return self.end_headers()
+            target = Path(self.translate_path(self.path)).resolve()
+            root = WORKSPACE.resolve()
+            real = "/" + target.relative_to(root).as_posix() if target.is_relative_to(root) else ""
+            if not app_file.fullmatch(path) or not app_file.fullmatch(real) or not target.is_file():
+                return self.send_error(404)
             return super().send_head()
+
+        def end_headers(self):
+            for name, value in (("Content-Security-Policy", APP_POLICY.format(scripts="'self'")), ("X-Content-Type-Options", "nosniff"),
+                                ("X-Frame-Options", "DENY"), ("Referrer-Policy", "no-referrer"), ("Cross-Origin-Resource-Policy", "same-origin")):
+                self.send_header(name, value)
+            super().end_headers()
 
     handler = functools.partial(LocalOnly, directory=str(WORKSPACE))
     server = None
@@ -3306,7 +3398,7 @@ def cmd_serve(_course_dir=None, extra=()) -> int:
     for label, url in urls:
         print(f"  {label}: {url}")
     if not urls:
-        print(f"  (No built apps yet. Root: {base}/)")
+        print("  (No built apps yet. Export a course first.)")
     print("Press Ctrl+C to stop.")
     if urls and app_mode:
         browser = find_browser()
