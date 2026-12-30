@@ -135,6 +135,78 @@
       div.appendChild(body);
       bq.replaceWith(div);
     }
+    colourLabels(root);
+  }
+
+  /* Colour coding: Given, Find, Method, Step, Answer and Check each get their own colour, everywhere the same.
+     A label starts its own block; a step also takes the formulas and lists that follow it. */
+  var LABELS = [
+    ["given", /^(given|data|se d[aă]|se dau|date)\b/i], ["find", /^(find|required|to find|se cere|cerin[tț][aă]|cerin[tț]e)\b/i],
+    ["method", /^(method|formulas? used|uses|metod[aă]|formule folosite)\b/i], ["step", /^(steps?|pasul|pa[sș]i)\b/i],
+    ["answer", /^(answer|correct answer|final answer|result|r[aă]spuns|rezultat)\b/i], ["check", /^(check|verificare)\b/i],
+    ["why", /^(why|de ce)\b(?!.*(others?|other options|wrong|gre[sș]it))/i], ["wrong", /^(why (the )?(others?|other options).*|common mistake|the mistake|mistake|de ce .*gre[sș]it.*|gre[sș]eala)\b/i],
+    ["statement", /^(statement|question|enun[tț])\b/i]
+  ];
+  function labelOf(node) {
+    if (!node || node.nodeName !== "STRONG") return "";
+    var text = node.textContent.trim(), next = node.nextSibling;
+    var ends = /[:.]$/.test(text) || /^\s*:/.test((next && next.nodeType === 3 && next.data) || "") || /^(step|pasul)\s*\d/i.test(text);
+    if (!ends || text.length > 160) return "";
+    for (var i = 0; i < LABELS.length; i++) if (LABELS[i][1].test(text)) return LABELS[i][0];
+    return "";
+  }
+  function startsLabel(p) {
+    var f = p.firstChild;
+    while (f && f.nodeType === 3 && !f.data.trim()) f = f.nextSibling;
+    return labelOf(f);
+  }
+  /* A formula on its own line inside a paragraph ends that paragraph in HTML: the words after it are put in one again. */
+  function wrapLooseText(root) {
+    Array.prototype.forEach.call(root.querySelectorAll(".math-display"), function (m) {
+      if (m.closest("li, td, th, p")) return;
+      var p = document.createElement("p"), n;
+      while ((n = m.nextSibling) && (n.nodeType === 3 || (n.nodeType === 1 && /^(STRONG|EM|CODE|A|BR|SPAN|DEL|SUB|SUP|B|I)$/.test(n.nodeName) && !n.classList.contains("math-display")))) p.appendChild(n);
+      if (n && n.nodeName === "P" && !n.textContent.trim() && !n.firstElementChild) n.remove();
+      if (!p.textContent.trim()) return;
+      p.className = "goes-on";
+      m.parentNode.insertBefore(p, m.nextSibling);
+    });
+  }
+  function colourLabels(root) {
+    wrapLooseText(root);
+    // "**Given:** ... **Find:** ..." in one paragraph becomes one paragraph for each label
+    Array.prototype.forEach.call(root.querySelectorAll("p"), function (p) {
+      if (p.closest("li, td, th, .callout-title")) return;
+      Array.prototype.slice.call(p.childNodes).forEach(function (n) {
+        if (!labelOf(n) || !n.previousSibling || !(n.previousSibling.nodeType !== 3 || n.previousSibling.data.trim() || n.previousSibling.previousSibling)) return;
+        var before = document.createElement("p");
+        while (p.firstChild && p.firstChild !== n) before.appendChild(p.firstChild);
+        while (before.lastChild && (before.lastChild.nodeName === "BR" || (before.lastChild.nodeType === 3 && !before.lastChild.data.trim()))) before.lastChild.remove();
+        if (before.textContent.trim()) p.parentNode.insertBefore(before, p);
+      });
+    });
+    Array.prototype.forEach.call(root.querySelectorAll("strong"), function (s) {
+      var kind = labelOf(s);
+      if (kind) s.classList.add("lab", "lab-" + kind);
+    });
+    Array.prototype.slice.call(root.querySelectorAll("p")).forEach(function (p) {
+      if (p.closest("li, td, th, .callout-title") || (p.parentNode.classList && p.parentNode.classList.contains("part"))) return;
+      var kind = startsLabel(p);
+      if (!kind) return;
+      var box = document.createElement("div"), next;
+      box.className = "part part-" + kind;
+      p.parentNode.insertBefore(box, p);
+      box.appendChild(p);
+      while ((next = box.nextElementSibling)) {
+        var isP = next.nodeName === "P";
+        if (isP && (startsLabel(next) || (kind !== "step" && !next.classList.contains("goes-on")))) break;
+        if (isP && next.firstElementChild && next.firstElementChild.nodeName === "STRONG" && /^(E|V|Ex|Q|[A-D])\.?\s?\d+/.test(next.textContent.trim())) break;
+        if (!isP && !/^(UL|OL|TABLE|PRE)$/.test(next.nodeName) && !next.classList.contains("math-display") && !next.classList.contains("table-wrap")) break;
+        if (next.nodeName === "TABLE" && (kind === "check" || kind === "find")) break;
+        if (/^(UL|OL)$/.test(next.nodeName) && /^[^:]{0,12}(V|E|Ex\.?)\s?\d/.test(next.textContent.trim())) break;
+        box.appendChild(next);
+      }
+    });
   }
 
   function render(src, target) {

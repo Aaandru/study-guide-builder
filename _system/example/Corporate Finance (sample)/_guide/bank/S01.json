@@ -13,7 +13,7 @@
     "€−92.59"
    ],
    "correct": 0,
-   "explanation": "$-1000 + \\frac{100}{1.08} + \\frac{300}{1.08^2} + \\frac{800}{1.08^3} = -15.14$. €200 is the undiscounted sum, the typical mistake.",
+   "explanation": "**Method:** the cash flows are uneven, so discount each one separately and subtract the investment.\n\n**Step 1 · Turn each cash flow into today's money.** Divide by $1.08$ once for every year of waiting.\n\n$$\\frac{100}{1.08} = 92.59 \\qquad \\frac{300}{1.08^2} = 257.20 \\qquad \\frac{800}{1.08^3} = 635.07$$\n\n**Step 2 · Add them up and subtract the investment.**\n\n$$NPV = -1000 + 92.59 + 257.20 + 635.07 = -15.14$$\n\n**Answer:** €−15.14.\n\n**Why the others are wrong:**\n- \"€200.00\" is the sum without discounting, the typical mistake.\n- \"€15.14\" has the wrong sign: it subtracts the present values from the investment.\n- \"€−92.59\" is the first present value with a minus sign, not an NPV.",
    "difficulty": 2,
    "source": "sample"
   },
@@ -29,7 +29,7 @@
     "NPV falls in a straight line as k rises"
    ],
    "correct": 0,
-   "explanation": "The chord crosses zero slightly to the right of the curve, so interpolation slightly **overestimates** the IRR.",
+   "explanation": "**Why:** interpolation replaces the NPV curve with a straight line between the two rates. The curve is convex, so it bends below that line and crosses zero a little earlier. The line therefore gives slightly **too much**: 7.37% instead of 7.36%.\n\n**Why the others are wrong:**\n- \"Interpolation is exact\" would be true only if the curve were a straight line.\n- \"The rates are too far apart\" makes the gap larger or smaller, but isn't the reason it exists.\n- \"NPV falls in a straight line\" is the assumption behind the method, and it isn't true.",
    "difficulty": 3,
    "source": "sample"
   },

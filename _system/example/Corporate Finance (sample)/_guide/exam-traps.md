@@ -2,12 +2,13 @@
 
 > Read this before the exam: each line is a mistake students often make.
 
-| Unit | Trap |
+| Chapter or formula | Trap |
 |---|---|
-| C01 | Discounting the investment in year 0. It is already in present value. |
-| S01 | "The cash flows add up to more than the investment, so the project is good." Without discounting, that comparison means nothing. |
+| C01 | Dividing the investment by $1.08$ as well. It is paid today, so it is already in present value. This mistake makes every project look better than it is. |
+| S01 | "The cash flows add up to more than the investment, so the project is good." That adds euros from different years as if they were worth the same. Compare present values: €984.86 against €1,000. |
 | C02 | Forgetting the tax shield: $7.2\% + 2.4\% = 9.6\%$ overstates the cost of debt. |
-| F-C01-02 | comparing the IRR of projects of different sizes |
-| F-C01-03 | losing the sign when $NPV_2$ is negative |
-| F-C02-01 | multiplying beta by $r_m$ alone |
-| F-C03-01 | forgetting to discount the face value |
+| **Net present value (NPV)** (C01) | discounting the investment in year 0 |
+| **Internal rate of return (IRR)** (C01) | comparing the IRR of projects of different sizes |
+| **Interpolating the IRR** (C01) | losing the sign when $NPV_2$ is negative |
+| **Cost of equity (CAPM)** (C02) | multiplying beta by $r_m$ alone |
+| **Bond price** (C03) | forgetting to discount the face value |

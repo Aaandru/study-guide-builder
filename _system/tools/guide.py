@@ -35,7 +35,7 @@ next        compact JSON manifest for the next pending item, or for the ID you n
 set-status  updates one item's status in plan.json (pending | in_progress | done)
 finish      scoped validate + coverage + pages + mark done + commit in one call
 validate    checks plan.json, formulas.json, analogies/, question_bank.json and formula IDs in the units
-pages       estimated pages per item against its budget, and the total against 100
+pages       estimated pages per item against its budget, and the total against the course's page limit, if it has one
 cheatsheet  writes _guide/cheatsheet.md from _guide/formulas.json
 assemble    joins all finished items, in plan order, into "_guide/<Course> - Study Guide.md" and adds each
             chapter's formulas in simple words (analogies/<ID>.json, PDF only)
@@ -63,7 +63,7 @@ hub         builds the Study Hub: one desktop app for every course (no course ne
 schedule    builds planner/study-plan.md and .ics from planner/exams.json (no course needed)
 serve       runs a local HTTP server (127.0.0.1); add --app to open a standalone desktop window
 
-Exit code 1 when validate finds errors or the PDF is over 100 pages.
+Exit code 1 when validate finds errors or the PDF is over the course's own page_limit (plan.json; none by default).
 """
 import argparse
 import ast
@@ -84,6 +84,7 @@ import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import arith
 import video
 
 try:  # accented letters on Windows consoles
@@ -91,8 +92,11 @@ try:  # accented letters on Windows consoles
 except Exception:
     pass
 
-HARD_LIMIT_PAGES = 100
-SOFT_LIMIT_PAGES = 95
+def page_limit(plan) -> float:
+    """A guide may be as long as its explanations need. "page_limit" in plan.json sets a limit for one course."""
+    return float((plan or {}).get("page_limit") or 0) or float("inf")
+
+
 ITEM_ID = re.compile(r"^(C\d{2}|S\d{2}|T\d+|CHEATSHEET|EXAM)$")
 FORMULA_ID = re.compile(r"^F-[CS]\d{2}-\d{2}$")
 FORMULA_REF = re.compile(r"\bF-[CS]\d{2}-\d{2}\b")
@@ -323,6 +327,207 @@ def write_formula_index(course_dir: Path) -> None:
     write_whole(gdir / "formula-index.md", "\n".join(lines) + "\n")
 
 
+# ---------- formulas shown in place of their codes ----------
+# Chapters and questions name a formula by its ID (F-C04-01), so that it can be checked. A reader learns nothing
+# from a code, so the PDF and the app print the formula itself: a coloured box after a "Method" line, the formula
+# in the sentence elsewhere, and only its name where the student should recall it.
+
+TINTS = ("#1d4ed8", "#c2410c", "#7e22ce", "#0f766e", "#be185d", "#4d7c0f", "#a16207", "#0369a1")   # app.css repeats them for the dark theme
+REF_LIST = re.compile(r"F-[CS]\d{2}-\d{2}(?:(?:\s*(?:,|;|/|&|\+|and|și|to|până la|[-–—])\s*)(?:F-[CS]\d{2}-\d{2}|\d{2}(?![\d.,%]*\d|%)))*")
+RECALL_HEAD = re.compile(r"drill|self-check|autoevaluare|feynman|before you read|întrebări|variant|to try|propuse|part [a-z]\b|paper|checkpoint|questions?\b|exam model", re.I)
+ANSWER_HEAD = re.compile(r"answer|solution|solved|marking|rezolv|răspuns|barem|soluți", re.I)
+BOX_LINE = re.compile(r"^\s*(?:[-*]\s+)?\*\*(?:Method|Metod[aă]|Formulas? used|Formule folosite|Uses?)\b|^\s*(?:Formulas? used|Formule folosite)\b", re.I)
+EXERCISE_START = re.compile(r"^\s*(?:[-*]\s+)?\*\*(?:E|V|Ex|Exercise|Exerci[tț]iul|Problem|Problema|Example|Exemplul|Q|[A-D])\.?\s?\d+", re.I)
+
+
+def _tex_tokens(latex: str) -> list:
+    """LaTeX cut into commands, whole \\text{...} groups and single characters."""
+    return re.findall(r"\\(?:text|mathrm|mathbf|textbf|operatorname|htmlClass)\s*\{[^{}]*\}|\\begin\{[^}]*\}(?:\{[^}]*\})?|\\end\{[^}]*\}"
+                      r"|\\[A-Za-z]+|\\.|\s+|.", latex, flags=re.S)
+
+
+def _symbols(variables) -> list:
+    """[(tokens, colour)] of the letters a formula explains, longest first."""
+    out = []
+    for n, v in enumerate(variables or []):
+        sym, depth, cur, parts = str(v.get("symbol", "")), 0, "", []
+        for ch in sym:
+            depth += (ch in "{([") - (ch in "})]")
+            if ch in ",;" and depth <= 0:
+                parts.append(cur)
+                cur = ""
+            else:
+                cur += ch
+        for p in parts + [cur]:
+            toks = [t for t in _tex_tokens(p.strip().rstrip("\\").strip()) if not t.isspace()]
+            if toks and not re.fullmatch(r"[\d.,%\s()=+-]*", "".join(toks)):
+                out.append((toks, TINTS[n % len(TINTS)]))
+    return sorted(out, key=lambda x: -len(x[0]))
+
+
+def tint_latex(latex: str, variables) -> str:
+    """The formula with each letter in its own colour, the one its explanation has below the formula."""
+    toks, syms, out, i = _tex_tokens(str(latex or "")), _symbols(variables), [], 0
+    known = {"".join(s) for s, _ in syms}
+    word = [None] * len(toks)          # "NPV" is one name, not N times P times V, unless its letters are explained one by one
+    for m in re.finditer(r"[A-Za-z]{3,}", "".join(t if len(t) == 1 else " " for t in toks)):
+        if m.group() not in known and not all(c in known for c in m.group()):
+            for k in range(*m.span()):
+                word[k] = m.span()
+    sub = 0                             # depth of the subscript we are in: "k_E" is one name, its E is not equity
+    while i < len(toks):
+        t = toks[i]
+        if sub:
+            sub += (t == "{") - (t == "}")
+            out.append(t)
+            i += 1
+            continue
+        hit = None
+        prev = next((x for x in reversed(toks[:i]) if not x.isspace()), "")
+        if prev != "_" and word[i] is None:
+            for s, colour in syms:
+                j, k = i, 0
+                while j < len(toks) and k < len(s):
+                    if toks[j].isspace() and k:
+                        j += 1
+                    elif toks[j] == s[k]:
+                        j, k = j + 1, k + 1
+                    else:
+                        break
+                if k == len(s):
+                    piece = "".join(toks[i:j])
+                    if piece.count("{") == piece.count("}"):
+                        hit = (piece, j, colour)
+                        break
+        if hit:
+            out.append("{\\textcolor{%s}{%s}}" % (hit[2], hit[0]))
+            i = hit[1]
+            continue
+        if t == "_":
+            nxt = next((n for n in range(i + 1, len(toks)) if not toks[n].isspace()), None)
+            if nxt is not None and toks[nxt] == "{":
+                out += toks[i:nxt + 1]
+                sub, i = 1, nxt + 1
+                continue
+            if nxt is not None:
+                out += toks[i:nxt + 1]
+                i = nxt + 1
+                continue
+        out.append(t)
+        i += 1
+    return "".join(out)
+
+
+def formula_view(f) -> dict:
+    """What the PDF and the app need to draw one formula in colour."""
+    vs = f.get("variables") or []
+    return {"latex": tint_latex(f.get("latex", ""), vs),
+            "variables": [dict(v, show="\\textcolor{%s}{%s}" % (TINTS[n % len(TINTS)], v.get("symbol", ""))) for n, v in enumerate(vs)]}
+
+
+def formula_name(f) -> str:
+    return re.sub(r"\s+", " ", str(f.get("name") or f.get("id"))).strip().replace("*", "\\*")
+
+
+def formula_box(formulas, word: str, quote: str = "", legend: bool = True) -> str:
+    """A coloured reminder: name, formula, and what each letter means."""
+    lines = []
+    for n, f in enumerate(formulas):
+        view = formula_view(f)
+        lines += [f"> [!formula] {word if not n else ''}{' · ' if not n else ''}{formula_name(f)}" if not n else f"> **{formula_name(f)}**", ">",
+                  f"> $${view['latex']}$$", ">"]
+        if legend:
+            lines += [f"> - ${v['show']}$: {re.sub(chr(92) + 's+', ' ', str(v.get('meaning', '')))}"
+                      + (f" ({v['unit']})" if v.get("unit") and str(v["unit"]) not in ("-", "—") else "") for v in view["variables"]] + [">"]
+    while lines and lines[-1] == ">":
+        lines.pop()
+    return "\n".join(quote + ln for ln in lines)
+
+
+def _ids_in(ref: str) -> list:
+    """The IDs of "F-C04-01 to F-C04-03, 05"."""
+    out = []
+    for m in re.finditer(r"(?:(to|până la|[-–—])\s*)?(?:F-([CS]\d{2})-)?(\d{2})(?!\d)", ref):
+        unit = m.group(2) or (out[-1][2:5] if out else "")
+        fid = f"F-{unit}-{m.group(3)}"
+        if m.group(1) and out and out[-1][2:5] == unit:
+            out += [f"F-{unit}-{n:02d}" for n in range(int(out[-1][-2:]) + 1, int(m.group(3)))]
+        if fid not in out:
+            out.append(fid)
+    return out
+
+
+def _plain_tex(s: str) -> str:
+    return re.sub(r"\\(?:left|right|,|;|:|!|quad|qquad|displaystyle|cdot|times)|\\?[dt]?frac|[\s{}$()\[\]*·×]", "", s)
+
+
+def show_formulas(md: str, by_id: dict, ro: bool = False, names_only: bool = False, boxes: bool = True) -> str:
+    """Replaces every formula ID by the formula. by_id: {id: formula}."""
+    if not FORMULA_REF.search(md or ""):
+        return md
+    word = "Formula"
+    md = re.sub(r"`([^`\n]*F-[CS]\d{2}-\d{2}[^`\n]*)`", lambda m: m.group(1) if not REF_LIST.sub("", m.group(1)).strip(" ,;/&+().") else m.group(0), md)
+    md = re.sub(r"\*\*(\(?)(" + REF_LIST.pattern + r")(\)?)\*\*", r"\1\2\3", md)
+    out, shown, recall, code = [], set(), names_only, False
+    fence_math = False
+    for line in md.split("\n"):
+        if line.lstrip("> ").startswith("```"):
+            code = not code
+        head = re.match(r"^#{1,6}\s+(.*)", line)
+        if head:
+            shown = set()
+            if ANSWER_HEAD.search(head.group(1)):
+                recall = names_only
+            elif re.match(r"^#{1,3}\s", line):
+                recall = names_only or bool(RECALL_HEAD.search(head.group(1)))
+        elif EXERCISE_START.match(line):
+            shown = set()
+        single = line.count("$$") % 2 == 1
+        in_math, fence_math = fence_math, fence_math != single
+        if code or not FORMULA_REF.search(line):
+            out.append(line)
+            continue
+        quoted, table = line.lstrip().startswith(">"), bool(re.match(r"^[\s>]*\|", line))
+        hide = (recall and not quoted) or bool(head)
+        box_line = boxes and not hide and not quoted and not table and bool(BOX_LINE.match(line))
+        here, boxed = _plain_tex(line), []
+
+        def swap(m, line=line, maths=in_math):
+            before, after = line[:m.start()], line[m.end():]
+            known = [by_id[i] for i in _ids_in(m.group()) if i in by_id]
+            if not known:
+                return m.group()
+            if maths or re.sub(r"\\\$|\$\$", "", before).count("$") % 2 or before.count("$$") % 2:      # inside a formula: only the name fits
+                return " / ".join(re.sub(r"[$\\*]", "", formula_name(f)) for f in known)
+            alone = before.rstrip().endswith("(") and after.lstrip().startswith(")")
+            bits = []
+            for f in known:
+                name = formula_name(f)
+                if table:
+                    name = _prose_table_safe(name)
+                body = _plain_tex(str(f.get("latex", "")))
+                written = body[:14] in here or body.split("=")[-1][:18] in here
+                if hide or written or f["id"] in shown:
+                    bits.append((name, ""))
+                elif box_line or (boxes and not quoted and not table and len(str(f.get("latex", ""))) > 75):
+                    boxed.append(f)
+                    bits.append((name, ""))
+                else:
+                    tex_ = tint_latex(f.get("latex", ""), f.get("variables"))
+                    bits.append((name, f"${_tex_table_safe(tex_) if table else re.sub(chr(92) + 's+', ' ', tex_)}$"))
+                shown.add(f["id"])
+            if hide:
+                for f in known:
+                    shown.discard(f["id"])
+            if alone and len(bits) == 1 and bits[0][1]:
+                return f"{bits[0][0]}: {bits[0][1]}"
+            return "; ".join(f"*{n}*" + (f": {t}" if t else "") for n, t in bits)
+        out.append(REF_LIST.sub(swap, line))
+        if boxed:
+            out += ["", formula_box(boxed, word, legend=len(boxed) <= 4), ""]
+    return "\n".join(out)
+
+
 # ---------- formulas in simple words (PDF only) ----------
 # _guide/analogies/<UNIT>.json  {"unit": "C03", "analogies": [{"id", "breakdown", "analogy"}]}
 # assemble prints them in the chapter that introduces the formula. They are never merged into
@@ -359,10 +564,10 @@ def load_analogies(course_dir: Path):
 def analogies_md(plan, unit: str, formulas, analogies) -> str:
     """The "In simple words" section of one chapter: the formulas it introduces, in registry order."""
     lbl = formula_labels(plan)
-    lines = [f"- **{f['id']} · {f.get('name', '')}.** {analogies[f['id']]['breakdown']} "
-             f"*{lbl['picture']}:* {analogies[f['id']]['analogy']}"
+    parts = [formula_box([f], "Formula") + f"\n>\n> **{lbl['words']}:** {analogies[f['id']]['breakdown']}\n>\n"
+             f"> **{lbl['picture']}:** {analogies[f['id']]['analogy']}"
              for f in formulas if f.get("unit") == unit and f.get("id") in analogies]
-    return "\n".join([f"## {lbl['simple']}", ""] + lines) + "\n" if lines else ""
+    return "\n\n".join([f"## {lbl['simple']}"] + parts) + "\n" if parts else ""
 
 
 def add_after_formulas(md: str, section: str) -> str:
@@ -546,21 +751,18 @@ def fold_builds(cleaned, weak) -> dict:
 
 
 def suggest_budget(index: dict) -> str:
-    """Page budget scaled to the material: about 1 guide page per 1,400 source tokens of
-    lectures and seminars, plus cheatsheet, tests and exam, capped at the 95-page plan limit."""
+    """Page budget scaled to the material: about 1 guide page per 700 source tokens of
+    lectures and seminars, plus cheatsheet, tests and exam. There is no page limit: every step is explained."""
     exam_like = re.compile(r"exam|subiect|model|fi[sș]a|syllabus|test", re.I)
     units = [k for k, v in index.items() if v.get("tokens") and not exam_like.search(k)]
     tokens = sum(index[k].get("budget_tokens", index[k].get("tokens", 0)) for k in units)
     if not units:
         return ""
-    content = max(3 * len(units), round(tokens / 1400))      # a chapter with solved exercises needs about 3 pages
+    content = max(6 * len(units), round(tokens / 700))      # a chapter with every step explained needs about 6 pages
     tests = 0 if len(units) <= 3 else 1 if len(units) <= 6 else min(5, -(-len(units) // 5))
     cheat = 2 if content < 15 else 4 if content < 40 else 6
-    exam = 3 if content < 15 else 5 if content < 40 else 7
-    total = content + cheat + round(tests * 3.5) + exam
-    if total > SOFT_LIMIT_PAGES:
-        content = SOFT_LIMIT_PAGES - cheat - round(tests * 3.5) - exam
-        total = SOFT_LIMIT_PAGES
+    exam = 5 if content < 30 else 8 if content < 80 else 12
+    total = content + cheat + tests * 6 + exam
     return (f"Suggested page budget: {total} (chapters {content}, cheatsheet {cheat}, "
             f"{tests} test(s), exam {exam}; {len(units)} source files, ~{tokens:,} text tokens).")
 
@@ -1979,10 +2181,60 @@ def check_numeric_expr(num) -> list:
     return out
 
 
+PLACEHOLDER = re.compile(r"\{\{([^{}|]+)(?:\|(%?)(\d*))?\}\}")
+
+
+def filled_steps(q) -> str:
+    """The worked steps of a drill with the stored numbers in place of the placeholders."""
+    inputs = (q.get("numeric") or {}).get("inputs") or {}
+
+    def number(m):
+        try:
+            v = eval_expr(m.group(1), inputs) * (100 if m.group(2) else 1)
+        except Exception:
+            return "0"  # check_steps reports it
+        s = f"{v:.{int(m.group(3))}f}" if m.group(3) else f"{v:.6f}".rstrip("0").rstrip(".")
+        return f"({s})" if v < 0 else s
+    return "\n\n".join(PLACEHOLDER.sub(number, t) for t in q.get("steps") or [] if isinstance(t, str))
+
+
+def check_steps(q) -> list:
+    """The worked steps of a drill: every placeholder can be computed, for new numbers too, and the last one is the answer."""
+    steps, num = q.get("steps"), q.get("numeric") or {}
+    if steps is None:
+        return []
+    if not isinstance(steps, list) or not steps or any(not isinstance(x, str) or not x.strip() for x in steps):
+        return ["'steps' must be a list of texts"]
+    out, last = [], None
+    inputs = num.get("inputs") or {}
+    sets = [inputs] + [dict(inputs, **{k: r[i] for k, r in (num.get("vary") or {}).items()}) for i in (0, 1)]
+    for text in steps:
+        rest = PLACEHOLDER.sub("", text)
+        if "{{" in re.sub(r"\\[A-Za-z]+\{\{", "", rest) and re.search(r"\{\{[^{}]*\}\}", rest):
+            out.append("a {{placeholder}} in 'steps' is not written correctly: " + rest[max(0, rest.find("{{") - 10):][:60])
+        for m in PLACEHOLDER.finditer(text):
+            try:
+                vals = [eval_expr(m.group(1), v) for v in sets]
+                if any(v != v or abs(v) == float("inf") for v in vals):
+                    raise ValueError("not a finite number")
+                last = vals[0] * (100 if m.group(2) else 1)
+            except Exception as e:
+                out.append(f"steps: {m.group(0)} cannot be computed: {e}")
+    if num.get("vary") and num.get("expr") and not out:
+        if last is None:
+            out.append("steps have no {{placeholders}}, so they would not match the new numbers the app draws")
+        elif abs(last - num["answer"]) > max(num.get("tolerance", 0.01), abs(num["answer"]) * 1e-3):
+            out.append(f"the last placeholder of 'steps' gives {last:.6g}, the answer is {num['answer']}")
+    return out
+
+
 # ---------- judge pass: a second model answers the questions blind ----------
 
 def questions_mark(items) -> str:
-    """Short fingerprint of the questions and their keys, to see later whether they changed after the blind check."""
+    """Short fingerprint of the questions and their keys, to see later whether they changed after the blind check.
+    A better explanation does not change the question, so only what the blind check looks at counts."""
+    items = [[q.get(k) for k in ("id", "question", "options", "correct", "student_prompt")] +
+             [{k: v for k, v in (q.get("numeric") or {}).items() if k in ("inputs", "answer", "tolerance")}] for q in items]
     return hashlib.sha256(json.dumps(items, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:12]
 
 
@@ -2195,9 +2447,10 @@ def exam_traps_md(course_dir: Path, plan) -> str:
     title = "Capcane de examen · Exam traps" if ro else "Exam traps"
     note = ("Citește lista înainte de examen: fiecare rând este o greșeală pe care studenții o fac des."
             if ro else "Read this before the exam: each line is a mistake students often make.")
-    cols = "| Unitate | Capcană |" if ro else "| Unit | Trap |"
+    cols = "| Unitate sau formulă | Capcană |" if ro else "| Chapter or formula | Trap |"
+    names = {f.get("id"): f"**{_prose_table_safe(f.get('name', ''))}** ({f.get('unit', '')})" for f in fdata.get("formulas", [])}
     return "\n".join([f"# {title}", "", f"> {note}", "", cols, "|---|---|"] +
-                     [f"| {f'`{uid}`' if str(uid).startswith('F-') else uid} | {_prose_table_safe(txt)} |" for uid, txt in uniq]) + "\n"
+                     [f"| {names.get(uid, uid)} | {_prose_table_safe(txt)} |" for uid, txt in uniq]) + "\n"
 
 
 # ---------- digest: what tests and the exam read instead of whole chapters ----------
@@ -2314,8 +2567,8 @@ def cmd_status(course_dir: Path) -> int:
     if actual_total:
         actual_total += COVER_PAGES
     print(f"{'TOTAL':<34}{budget_total:>7.0f}{actual_total:>8.1f}")
-    if budget_total > SOFT_LIMIT_PAGES:
-        print(f"WARNING: planned budget {budget_total:.0f} > {SOFT_LIMIT_PAGES} pages.")
+    if budget_total > page_limit(plan):
+        print(f"WARNING: planned budget {budget_total:.0f} > {page_limit(plan):.0f} pages.")
     if drift:
         print("WARNING: marked pending in plan.json but output file already exists: " + ", ".join(drift))
     if plan.get("could_not_read"):
@@ -2579,8 +2832,8 @@ def cmd_validate(course_dir: Path, extra=()) -> int:
         W("plan.json: no CHEATSHEET item")
     if "EXAM" not in ids:
         W("plan.json: no EXAM item")
-    if sum(float(it.get("pages", 0)) for it in items) > SOFT_LIMIT_PAGES:
-        W(f"plan.json: item budgets add up to more than {SOFT_LIMIT_PAGES} pages")
+    if sum(float(it.get("pages", 0)) for it in items) > page_limit(plan):
+        W(f"plan.json: item budgets add up to more than page_limit ({page_limit(plan):.0f})")
     unit_ids = {i for i in ids if i and i[0] in "CS" and i != "CHEATSHEET"}
 
     # formulas.json
@@ -2606,6 +2859,8 @@ def cmd_validate(course_dir: Path, extra=()) -> int:
             for v in f.get("variables", []) or []:
                 if not isinstance(v, dict) or not v.get("symbol") or not v.get("meaning"):
                     E(f"formulas.json {fid}: every variable needs symbol and meaning")
+                elif FORMULA_REF.search(str(v["meaning"])):
+                    W(f"formulas.json {fid}: the meaning of {v['symbol']} has a formula ID, which the student would see: use the formula's name")
             if f.get("unit") and f["unit"] not in unit_ids:
                 W(f"formulas.json {fid}: unit '{f['unit']}' is not a lecture/seminar in plan")
             if not f.get("common_mistakes"):
@@ -2700,6 +2955,10 @@ def cmd_validate(course_dir: Path, extra=()) -> int:
                         msg = drill_text_problem(q)
                         if msg:
                             W(f"question_bank.json {qid}: no fresh numbers in the app: {msg}")
+                    for msg in check_steps(q):
+                        E(f"question_bank.json {qid}: {msg}")
+                    if not q.get("steps"):
+                        W(f"question_bank.json {qid}: no worked 'steps' (_system/worked-steps.md)")
                 elif not q.get("expected_answer"):
                     W(f"question_bank.json {qid}: drill has no expected_answer")
             elif kind == "mcq":
@@ -2764,6 +3023,9 @@ def cmd_validate(course_dir: Path, extra=()) -> int:
                 E(f"{it.get('output')}: {msg}")
         if md.count("$$") % 2:
             E(f"{it.get('output')}: unbalanced $$ (odd count)")
+        if not unit_filter or it.get("id") == unit_filter:
+            for msg in arith.arithmetic_problems(md):
+                W(f"{it.get('output')}: calculation to look at: {msg}")
         flags += md.count("[!warning] Check")
     for fid in formulas:
         if fid not in referenced:
@@ -2781,11 +3043,13 @@ def cmd_validate(course_dir: Path, extra=()) -> int:
         # the cheat sheet is written from formulas.json, which is checked below
         if it.get("kind") != "cheatsheet" and it.get("output") != "cheatsheet.md" and (gdir / it.get("output", "")).is_file() \
                 and (not unit_filter or it.get("id") == unit_filter):
-            texts.append((it.get("output"), "md", read_text(gdir / it["output"])))
+            texts.append((it.get("output"), "md", show_formulas(read_text(gdir / it["output"]), formulas)))
     for name, entries in (("formulas.json", formulas.values()), ("question_bank.json", (qdata or {}).get("items", []))):
         for x in entries:
             if not unit_filter or x.get("unit") == unit_filter:
-                texts += app_texts(f"{name} {x.get('id')}", x)
+                texts += app_texts(f"{name} {x.get('id')}", dict(x, steps=[filled_steps(x)]) if x.get("steps") else x)
+                for msg in arith.arithmetic_problems(str(x.get("explanation") or "") + "\n\n" + filled_steps(x)):
+                    W(f"{name} {x.get('id')}: calculation to look at: {msg}")
     for fid, a in analogies.items():
         if not unit_filter or (formulas.get(fid) or {}).get("unit") == unit_filter:
             texts += [(f"analogies {fid}", "md", t) for t in a.values()]
@@ -2835,7 +3099,7 @@ def cmd_pages(course_dir: Path, extra=()) -> int:
         total += actual
         budget = float(it.get("pages", 0))
         own = estimate_pages(read_text(out), wpp)      # printed extras (formula sheet, simple words) do not count here
-        note = f"OVER by >15%: tighten (the text alone is {own:.1f})" if over_budget(it, own) else ""
+        note = f"over its estimate by >15%: fine if it is explanation, cut repetition (the text alone is {own:.1f})" if over_budget(it, own) else ""
         if not unit_filter or str(it.get("id", "")).upper() == unit_filter:
             print(f"{it.get('id', '?'):<11}{budget:>7g}{actual:>8.1f}  {note}")
     if total:
@@ -2844,18 +3108,17 @@ def cmd_pages(course_dir: Path, extra=()) -> int:
             print(f"{'exam traps':<11}{'':>7}{traps:>8.1f}  printed before the exam model")
         total += COVER_PAGES + traps
     print(f"{'TOTAL':<11}{plan.get('page_budget', 0):>7}{total:>8.1f}")
-    if total > HARD_LIMIT_PAGES:
-        print(f"WARNING: about {total:.0f} pages, over the {HARD_LIMIT_PAGES}-page limit. The estimate can be off by a few pages: "
+    limit = page_limit(plan)
+    if total > limit:
+        print(f"WARNING: about {total:.0f} pages, over this course's limit of {limit:.0f}. The estimate can be off by a few pages: "
               "the PDF gives the exact number.")
-    elif total > SOFT_LIMIT_PAGES:
-        print(f"WARNING: about {total:.0f} pages, close to the {HARD_LIMIT_PAGES}-page limit.")
     course = plan.get("course", course_dir.name)
     pdf = gdir / f"{file_title(course)} - Study Guide.pdf"
     if pdf.exists():
         real = pdf_page_count(pdf)
         print(f"Last PDF export: {real} pages (run 'pdf' again after changes).")
-        if real > HARD_LIMIT_PAGES:
-            print(f"ERROR: the PDF has {real} pages > {HARD_LIMIT_PAGES}.")
+        if real > limit:
+            print(f"ERROR: the PDF has {real} pages > {limit:.0f}.")
             return 1
     else:
         print("Estimate only. Run 'pdf' for the real page count.")
@@ -2875,6 +3138,7 @@ def formula_labels(plan) -> dict:
         "mistake": "Atenție" if ro else "Watch out",
         "simple": "Formulele pe înțelesul tuturor" if ro else "Formulas in simple words",
         "picture": "Imaginează-ți" if ro else "Picture it",
+        "words": "Pe scurt" if ro else "In words",
     }
 
 
@@ -2906,13 +3170,13 @@ def _prose_table_safe(text: str) -> str:
 def _short_vars(variables) -> str:
     parts = []
     total = 0
-    for v in variables or []:
+    for n, v in enumerate(variables or []):
         sym = _tex_table_safe(v.get("symbol", ""))
         m = _prose_table_safe(v.get("meaning", ""))
         if not sym or not m:
             continue
-        piece = f"${sym}$={m}"
-        if parts and total + len(piece) > 130:
+        piece = f"$\\textcolor{{{TINTS[n % len(TINTS)]}}}{{{sym}}}$={m}"
+        if parts and total + len(piece) > 330:
             parts.append("…")
             break
         parts.append(piece)
@@ -2933,21 +3197,21 @@ def formula_sheet_md(formulas, lbl, title, note, compact=False) -> str:
             current = section
             lines += [f"## {section}", ""]
             if compact:
-                lines += ["| ID | Name | Formula |", "|---|---|---|"]
+                lines += ["| Name | Formula |", "|---|---|"]
             else:
-                lines += ["| ID | Name & Formula | Variables & Use |", "|---|---|---|"]
+                lines += ["| Name & Formula | Variables & Use |", "|---|---|"]
             in_table = True
         sup = " [S]" if f.get("supplement") else ""
         name = _prose_table_safe(f.get("name", ""))
-        ltx = _tex_table_safe(f.get("latex", ""))
+        ltx = _tex_table_safe(tint_latex(f.get("latex", ""), f.get("variables")))
         use = _prose_table_safe(f.get("when_to_use", ""))
         if compact:
-            lines.append(f"| `{f['id']}` | **{name}**{sup} | ${ltx}$ |")
+            lines.append(f"| **{name}**{sup} | ${ltx}$ |")
         else:
             vtxt = _short_vars(f.get("variables", []))
-            use_short = use if len(use) <= 95 else use[:92].rsplit(" ", 1)[0] + "…"
+            use_short = use if len(use) <= 160 else use[:157].rsplit(" ", 1)[0] + "…"
             desc = (vtxt + "; " if vtxt else "") + (f"*{use_short}*" if use_short else "")
-            lines.append(f"| `{f['id']}` | **{name}**{sup} · ${ltx}$ | {desc} |")
+            lines.append(f"| **{name}**{sup}<br>${ltx}$ | {desc} |")
     lines.append("")
     return "\n".join(lines)
 
@@ -3027,6 +3291,7 @@ def cmd_assemble(course_dir: Path) -> int:
     for msg in problems:
         print("WARNING " + msg)
     formulas = ordered_formulas(plan, load_json(gdir / "formulas.json") or {})
+    by_id = {f.get("id"): f for f in formulas}
     parts, toc, missing = [], [], []
     for it in plan.get("items", []):
         out = gdir / it.get("output", "")
@@ -3041,9 +3306,10 @@ def cmd_assemble(course_dir: Path) -> int:
             traps = exam_traps_md(course_dir, plan)
             if traps:
                 (gdir / "exam-traps.md").write_text(traps, encoding="utf-8")
-                parts.append(demote_headings(traps.strip()))
+                parts.append(demote_headings(show_formulas(traps.strip(), by_id, names_only=True)))
         toc.append(f"- {it['id']} · {it.get('title', '')}")
-        parts.append(demote_headings(add_after_formulas(read_text(out).strip(), analogies_md(plan, it["id"], formulas, analogies)).strip()))
+        text = show_formulas(read_text(out).strip(), by_id, plan.get("language") == "ro")
+        parts.append(demote_headings(add_after_formulas(text, analogies_md(plan, it["id"], formulas, analogies)).strip()))
     if not parts:
         sys.exit("Nothing to assemble yet.")
     today = datetime.date.today().isoformat()
@@ -3124,7 +3390,7 @@ def pdf_page_count(path: Path) -> int:
     return len(re.findall(rb"/Type\s*/Page(?![s\w])", data))
 
 
-PRINT_SCALES = (1, 0.95, 0.9, 0.85)   # tried in turn while the PDF is over HARD_LIMIT_PAGES
+PRINT_SCALES = (1, 0.95, 0.9, 0.85)   # tried in turn while the PDF is over the course's page_limit
 
 
 def cmd_pdf(course_dir: Path, md_path: Path = None, out: Path = None, title: str = None, mode: str = "guide",
@@ -3176,13 +3442,14 @@ def cmd_pdf(course_dir: Path, md_path: Path = None, out: Path = None, title: str
         print(f"  {page.resolve()}")
         return 1
     pages = pdf_page_count(out)
-    smaller = next((x for x in PRINT_SCALES if x < scale and pages * x * x / scale / scale <= HARD_LIMIT_PAGES), None)
-    if pages > HARD_LIMIT_PAGES and smaller:
-        print(f"{pages} pages at {scale:.0%} size, over the limit of {HARD_LIMIT_PAGES}: printing again at {smaller:.0%}.")
+    limit = page_limit(plan)
+    smaller = next((x for x in PRINT_SCALES if x < scale and pages * x * x / scale / scale <= limit), None)
+    if pages > limit and smaller:
+        print(f"{pages} pages at {scale:.0%} size, over the limit of {limit:.0f}: printing again at {smaller:.0%}.")
         return cmd_pdf(course_dir, md_path, out, title, mode, smaller)
     print(f"Wrote {out} ({pages} pages{'' if scale == 1 else f', text at {scale:.0%} size'}).")
-    if pages > HARD_LIMIT_PAGES:
-        print(f"ERROR: {pages} pages > {HARD_LIMIT_PAGES}. Tighten the longest units, then run pdf again.")
+    if pages > limit:
+        print(f"ERROR: {pages} pages > {limit:.0f}. Tighten the longest units, then run pdf again.")
         return 1
     return 0
 
@@ -3203,6 +3470,8 @@ def course_app_data(course_dir: Path) -> dict:
     course = plan.get("course", course_dir.name)
     fdata = load_json(gdir / "formulas.json") or {"formulas": []}
     qdata = load_json(gdir / "question_bank.json") or {"items": []}
+    by_id = {f.get("id"): f for f in fdata.get("formulas", [])}
+    ro = plan.get("language", "en") == "ro"
     units = []
     for it in plan.get("items", []):
         if it.get("kind") in ("course", "seminar"):
@@ -3214,12 +3483,12 @@ def course_app_data(course_dir: Path) -> dict:
                 "pages": float(it.get("pages", 3)),
                 "pairs_with": it.get("pairs_with"),
                 "source_files": list(it.get("sources", []) or []),
-                "markdown": read_text(out_path) if out_path.is_file() else "",
+                "markdown": show_formulas(read_text(out_path), by_id, ro) if out_path.is_file() else "",
             })
     exam = None
     exam_item = next((it for it in plan.get("items", []) if it.get("kind") == "exam"), None)
     if exam_item and (gdir / exam_item.get("output", "")).is_file():
-        exam = {"format": plan.get("exam_format") or {}, "markdown": read_text(gdir / exam_item["output"])}
+        exam = {"format": plan.get("exam_format") or {}, "markdown": show_formulas(read_text(gdir / exam_item["output"]), by_id, ro)}
     exam_date = None
     for e in load_exams().get("exams", []):
         if e.get("course") in (course, course_dir.name):
@@ -3229,11 +3498,38 @@ def course_app_data(course_dir: Path) -> dict:
         "language": plan.get("language", "en"),
         "generated": datetime.date.today().isoformat(),
         "units": units,
-        "formulas": fdata.get("formulas", []),
-        "items": qdata.get("items", []),
+        "formulas": [app_formula(f, by_id) for f in fdata.get("formulas", [])],
+        "items": [app_item(q, by_id) for q in qdata.get("items", [])],
         "exam": exam,
         "examDate": exam_date,
     }
+
+
+def _without_codes(obj, by_id, names_only: bool, skip=()):
+    if isinstance(obj, str):
+        return show_formulas(obj, by_id, names_only=names_only, boxes=False)
+    if isinstance(obj, list):
+        return [_without_codes(x, by_id, names_only) for x in obj]
+    if isinstance(obj, dict):
+        return {k: x if k in skip else _without_codes(x, by_id, names_only) for k, x in obj.items()}
+    return obj
+
+
+def app_formula(f, by_id) -> dict:
+    out = _without_codes(f, by_id, True, ("id", "unit", "source", "latex", "variables", "related"))
+    out["show"] = formula_view(f)
+    return out
+
+
+def app_item(q, by_id) -> dict:
+    """A question as the app shows it: names instead of codes where the student must answer, formulas in the answers.
+    The app draws the formula itself, from formula_ids, above every solution."""
+    fixed = ("id", "kind", "unit", "source", "formula_id", "formula_ids", "drill_type", "numeric", "review")
+    answers = ("back", "expected_answer", "must_cover", "misconceptions")
+    out = {k: x if k in fixed else _without_codes(x, by_id, k not in answers) for k, x in q.items()}
+    if out.get("numeric") and out.get("student_prompt") != q.get("student_prompt") and not drill_text_problem(q) and drill_text_problem(out):
+        out["numeric"] = dict(q["numeric"], free_text=True)      # the formula's name has a number in it, not the drill
+    return out
 
 
 # What a page of the app may do, whatever a course's text holds: run only its own scripts, and talk only to the AI

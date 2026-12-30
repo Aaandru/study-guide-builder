@@ -27,19 +27,24 @@ review from the app's progress) · `/study-schedule` (day-by-day plan + `.ics`).
 2. **Cite.** Each unit starts with `Source: <file>, slides/pages a-b`. A Word file has no page
    numbers: cite its heading, exercise or question number instead (`Seminar 1.docx, question 2`). A video:
    cite the time (`Lecture 3.mp4, 12:30-15:10`), as a link when the text cache gives one.
-3. **Show the workings.** Given → Find → Method (formula IDs) → every step with its
-   numbers → Answer → Check.
+3. **Explain every step.** The reader did not understand the lecture. Given → Find → Method (what
+   kind of problem, which formula and why) → titled steps, each with its reason, the formula in
+   symbols, the numbers put in and the result → Answer in words → Check. The same goes for hidden answers,
+   tests, the exam and the app. Rules and layout: `_system/worked-steps.md`.
 4. **Verify numbers.** Recompute every final number with a short Python script (not put
    in the guide); without code, redo it by a second route. If you disagree with the
    source, show both values and mark `> [!warning] Check`. Practice questions are also
    answered blind by a second model (`question-checker` subagent, `guide.py judge`).
-5. **Formulas** get stable IDs (`F-C03-02`) in `_guide/formulas/<unit>.json`. The text
-   cites IDs. `formulas.json` and `question_bank.json` are generated: never edit them.
+5. **Formulas** get stable IDs (`F-C03-02`) in `_guide/formulas/<unit>.json`. IDs are
+   markers for `guide.py`, never something the student reads: the build prints the formula itself in a
+   coloured box with its letters explained. Cite the ID once per exercise, in `Method`, so the formula
+   comes back every time; elsewhere use its name or write it out. `formulas.json` and `question_bank.json` are generated: never edit them.
    Every formula also gets a simple breakdown and an analogy in `_guide/analogies/<unit>.json`,
    for the PDF only, never the app (`_system/analogy-guide.md`).
 6. **Active recall.** Answers go in collapsed callouts (`> [!success]- Answer`).
-7. **Pages.** Keep each item within its `plan.json` budget (+15% at most). The whole PDF
-   stays under 100 pages.
+7. **Length.** There is no page limit. The `plan.json` budgets are estimates that keep chapters in
+   proportion. Never drop a step or an explanation to meet one, and never pad: longer must explain more.
+   Only a student who asks for a shorter guide gets a `page_limit` in `plan.json`.
 8. **Spend tokens on thinking, not on re-reading.**
    - Read sources only from the text cache `_guide/_text/` (made once by `extract`).
      Open a page image (`_text/img/`) only where the cache says `LOOK AT THE IMAGE`, and a video's

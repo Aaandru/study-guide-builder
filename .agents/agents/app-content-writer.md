@@ -11,8 +11,8 @@ You write the practice-app content for ONE chapter of a study guide. The parent 
 you the course folder and the chapter ID (e.g. `Courses/Finance`, `C03`).
 
 ## Read only
-1. `_system/app-content-guide.md`: the amounts, fields and rules. It is complete; do not
-   open the JSON schemas.
+1. `_system/app-content-guide.md` (the amounts, fields and rules) and `_system/worked-steps.md` (how
+   explanations and `steps` are written). They are complete; do not open the JSON schemas.
 2. `<course>/_guide/units/<ID>-*.md`: the finished chapter, your only source of facts.
    Never open the PDFs or `_text/`.
 3. `<course>/_guide/formulas/<ID>.json`, if it exists, and `<course>/_guide/formula-index.md`.
@@ -34,7 +34,8 @@ Leave `<course>/_guide/analogies/` alone: those texts are for the PDF, not the a
   ≥2 drills on the formulas it practises, with their existing IDs (always setting `difficulty` 1-3
   on `mcq` and `formula_drill`, spread across easy/medium/hard).
 - On scalar `apply` drills, include `numeric.expr` + `numeric.vary` (so the app can serve
-  fresh numbers each time) and an `expected_answer` showing the worked method.
+  fresh numbers each time) and `steps`: the worked method in
+  2-5 explained steps with `{{placeholders}}`, so it follows the numbers on screen.
 - Run `python _system/tools/guide.py validate "<course>" --unit <ID>` and fix every ERROR about
   `bank/<ID>.json` or `formulas/<ID>.json`.
 - Reply in one line:

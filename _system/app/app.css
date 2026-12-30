@@ -444,6 +444,48 @@ kbd {
 .cue-box, .trap-box { border: 1px solid var(--rim); }
 .formula-box { overflow-x: auto; border: solid var(--border); border-width: 1px 1px 1px 4px; border-left-color: var(--signal); }
 
+/* the parts of a worked solution: the same colours as in the PDF (_system/pdf/print.css) */
+.part-given, .lab-given { --part: light-dark(#2563eb, #7ab0ff); --part-tint: light-dark(#eff5ff, #13203a); }
+.part-find, .lab-find { --part: light-dark(#7e22ce, #d0a3ff); --part-tint: light-dark(#f8f1fe, #271638); }
+.part-method, .lab-method { --part: light-dark(#0f766e, #5fd6c8); --part-tint: light-dark(#edf9f7, #0d2b28); }
+.part-step, .lab-step { --part: light-dark(#c2410c, #ffab7a); --part-tint: light-dark(#fff7f0, #33190b); }
+.part-answer, .lab-answer { --part: light-dark(#15803d, #5fe08d); --part-tint: light-dark(#ecfaf0, #0f2f1b); }
+.part-check, .lab-check { --part: light-dark(#5b6a80, #a9b6c8); --part-tint: light-dark(#f4f6f8, #20252c); }
+.part-why, .lab-why { --part: light-dark(#0369a1, #74c8f5); --part-tint: light-dark(#eef8fd, #0c2836); }
+.part-wrong, .lab-wrong { --part: light-dark(#b91c1c, #ff9c94); --part-tint: light-dark(#fef3f2, #381312); }
+.part-statement, .lab-statement { --part: light-dark(#17181a, #fff); --part-tint: transparent; }
+.lab { color: var(--part); }
+.part {
+  min-width: 0;
+  margin: 0 0 9px;
+  padding: 9px 14px;
+  border-left: 4px solid var(--part);
+  border-radius: 6px 12px 12px 6px;
+  background: var(--part-tint);
+  & > :first-child { margin-top: 0; }
+  & > :last-child { margin-bottom: 0; }
+}
+
+/* a formula with its letters explained, each in its own colour */
+.callout-formula {
+  --part: light-dark(#0f766e, #5fd6c8);
+  border: 1px solid var(--part);
+  border-left-width: 4px;
+  background: light-dark(#edf9f7, #0d2b28);
+  & > .callout-title { color: var(--part); }
+  & ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 2px 16px; margin: 4px 0 0; padding: 0; font-size: 14.4px; list-style: none; }
+  & li { margin: 0; }
+}
+/* guide.py (TINTS) writes the light colours into the formulas; these are the same letters on a dark page */
+.katex [style*="#1d4ed8"], .katex [style*="rgb(29, 78, 216)"] { color: light-dark(#1d4ed8, #8ab4ff) !important; }
+.katex [style*="#c2410c"], .katex [style*="rgb(194, 65, 12)"] { color: light-dark(#c2410c, #ffab7a) !important; }
+.katex [style*="#7e22ce"], .katex [style*="rgb(126, 34, 206)"] { color: light-dark(#7e22ce, #d0a3ff) !important; }
+.katex [style*="#0f766e"], .katex [style*="rgb(15, 118, 110)"] { color: light-dark(#0f766e, #5fd6c8) !important; }
+.katex [style*="#be185d"], .katex [style*="rgb(190, 24, 93)"] { color: light-dark(#be185d, #ff9ac6) !important; }
+.katex [style*="#4d7c0f"], .katex [style*="rgb(77, 124, 15)"] { color: light-dark(#4d7c0f, #b5e06a) !important; }
+.katex [style*="#a16207"], .katex [style*="rgb(161, 98, 7)"] { color: light-dark(#a16207, #f5cf5b) !important; }
+.katex [style*="#0369a1"], .katex [style*="rgb(3, 105, 161)"] { color: light-dark(#0369a1, #74c8f5) !important; }
+
 /* the last paragraph in a box adds no space of its own */
 .callout-body, .solution, .exercise-prompt, .feedback-walkthrough, .bubble, .soc-bubble, .card-face { & > p:last-child { margin-bottom: 0; } }
 
@@ -635,7 +677,7 @@ th { color: var(--text-muted); font-size: 12.8px; }
   }
   .page {
     :is(input, select, textarea) { max-width: 100%; }
-    .katex:not(.katex-display > .katex) { display: inline-block; max-width: 100%; overflow: auto hidden; vertical-align: middle; }
+    .katex:not(.katex-display > .katex) { display: inline-block; max-width: 100%; overflow: auto hidden; scrollbar-width: none; vertical-align: middle; }
   }
 }
 

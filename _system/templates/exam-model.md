@@ -10,11 +10,11 @@
   `exam_focus`. New numbers only.
 - guide.py prints an "Exam traps" page (every common mistake in the guide) right before
   the exam model: no need to write one.
-- Full worked solution and marking scheme for every question; verify every number.
+- Full worked solution, step by step (`_system/worked-steps.md`), and marking scheme for every question; verify every number.
 - Headings are bilingual as shown; for an English guide keep only the English half.
 
 ## Done when
-- Format matches; revision map filled; `validate` 0 errors; within budget.
+- Format matches; revision map filled; `validate` 0 errors.
 
 ---
 
@@ -40,5 +40,5 @@
 > ...
 
 ## Revision map
-| Question | Units tested | Formulas |
+| Question | Units tested | Formulas (by name) |
 |---|---|---|

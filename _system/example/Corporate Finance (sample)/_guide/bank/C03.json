@@ -13,7 +13,7 @@
     "at zero"
    ],
    "correct": 0,
-   "explanation": "The coupon beats the market yield, so buyers pay a premium.",
+   "explanation": "**Why:** this bond pays 5% while similar new bonds pay 4%. Everybody would rather have the 5%, so buyers bid its price up until its return is also 4%. The price ends above the face value.\n\n**Why the others are wrong:**\n- \"at face value\" would need a coupon equal to the market yield.\n- \"below face value\" happens when the coupon is under the market yield.\n- \"at zero\" would mean the payments are worth nothing.",
    "difficulty": 1,
    "source": "sample"
   },
@@ -29,7 +29,7 @@
     "It falls to zero"
    ],
    "correct": 0,
-   "explanation": "At 6% the 5% coupon is under the market yield, so buyers pay less than the face value.",
+   "explanation": "**Why:** the coupon stays at 5%, but new bonds now pay 6%. Nobody pays the full price for the smaller coupon, so the price falls until a buyer also earns 6%. That is below the face value.\n\n**Why the others are wrong:**\n- \"It rises above face value\" is what happens when yields fall under 5%.\n- \"It stays the same\" is true for the coupon, not for the price.\n- \"It falls to zero\" would mean the payments are worth nothing.",
    "difficulty": 1,
    "source": "sample"
   },
@@ -50,6 +50,11 @@
     "tolerance": 0.01,
     "expr": "c/(1+y) + c/(1+y)**2 + (c+f)/(1+y)**3"
    },
+   "steps": [
+    "**List what the owner receives.** The coupon in years 1 and 2, then the last coupon and the face value together: ${{c}} + {{f}} = {{c+f}}$.",
+    "**Turn each payment into today's money.** Divide by $1+y$ once for every year of waiting.\n\n$$\\frac{ {{c}} }{ {{1+y}} } = {{c/(1+y)|2}} \\qquad \\frac{ {{c}} }{ {{1+y}}^2 } = {{c/(1+y)**2|2}} \\qquad \\frac{ {{c+f}} }{ {{1+y}}^3 } = {{(c+f)/(1+y)**3|2}}$$",
+    "**Add them up.** The sum uses the unrounded values.\n\n$$P = {{c/(1+y)|2}} + {{c/(1+y)**2|2}} + {{(c+f)/(1+y)**3|2}} = {{c/(1+y) + c/(1+y)**2 + (c+f)/(1+y)**3|2}}$$"
+   ],
    "difficulty": 1,
    "source": "sample"
   },
