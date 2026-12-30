@@ -29,8 +29,12 @@
   var OLD_HOST = !!DESKTOP && !DESKTOP.revs;   // a Study Hub.exe from before the merging: it saves whole states only
   var _dirtyCourses = {}, _saveTimers = {}, _settingsTimer = null, _settingsToSend = {}, _themeToSend = null;
   var _setSaved = {};
+  // The AI key is kept apart from the settings. In the desktop app the system keeps it and the page gets it only for a call
+  // to the AI. In a browser it is forgotten with the tab, unless the student asks to keep it (it is not encrypted then).
+  var AIKEY = "studyhub:aikey", _aiKey = "", _oldKey = "";
   var SET = loadSettings();
   noteSettings();
+  takeOldKey();
 
   var TRACK_STATE = { unitId: "", type: "all", diff: "all", status: "all", showNotes: true, results: {}, drafts: {}, orders: {}, draws: {} };
   var ARENA = {
@@ -230,6 +234,7 @@
         _settingsSig = res.settingsSig;
       }
       DESKTOP.links = res.links;
+      if (res.aiKey) DESKTOP.aiKey = res.aiKey;
       showAsk(res.ask);
       if (changed) refreshPage();
     }).catch(function () { pullDesktop.busy = false; });
@@ -237,7 +242,7 @@
   function takeSettings(from) {
     var any = false;
     Object.keys(from).forEach(function (k) {
-      if (same(SET[k], from[k]) || JSON.stringify(SET[k]) !== _setSaved[k]) return;   // the same, or changed here and not saved yet
+      if (k === "apiKey" || same(SET[k], from[k]) || JSON.stringify(SET[k]) !== _setSaved[k]) return;   // the same, or changed here and not saved yet
       SET[k] = from[k]; if (DESKTOP) DESKTOP.settings[k] = from[k]; any = true;
     });
     if (any) noteSettings();
@@ -300,7 +305,7 @@
     if (!LINK) return Promise.resolve(false);
     if (_link.busy) { _link.again = true; return Promise.resolve(false); }
     _link.busy = true; _link.again = false;
-    var sent = {}, petKey = LINKKEY + ":pet", pet, body = { key: LINK.key, courses: [] };
+    var sent = {}, petKey = LINKKEY + ":pet", pet, body = { key: LINK.key, hub: LINK.hub, courses: [] };
     try {
       COURSES.forEach(function (c) {
         var raw = parseJson(localStorage.getItem(storeKey(c.course))), L = linkPart(linkKey(c.course), clean(raw)), p = L.pending;
@@ -367,40 +372,53 @@
   function forgetLink() { LINK = null; try { localStorage.removeItem(LINKKEY); } catch (e) {} }
   function askLink() {
     var show = function (t) { document.querySelectorAll(".link-msg").forEach(function (el) { el.textContent = t; }); };
-    show("Looking for Study Hub…");
-    linkPost("ask", {}).then(function (ask) {
-      if (!ask.ok) throw new Error();
-      var text = "Now press Allow in the Study Hub window. The number there must be " + ask.code + ".";
-      show(text);
-      (function wait() {
-        setTimeout(function () {
-          linkPost("ask", { id: ask.id }).then(function (r) {
-            if (r.answer === "waiting") { show(text); return wait(); }
-            if (r.answer !== "yes") return show(r.answer === "no" ? "Not linked." : "The request ran out. Press Link again.");
-            var old = readStore(LINKKEY + ":last");
-            if (!old || old.hub !== r.hub) {     // another Study Hub: what was sent to the old one does not count
-              COURSES.forEach(function (c) { localStorage.removeItem(linkKey(c.course)); });
-              localStorage.removeItem(LINKKEY + ":pet");
-            }
-            LINK = { key: r.key, hub: r.hub };
-            localStorage.setItem(LINKKEY, JSON.stringify(LINK));
-            localStorage.setItem(LINKKEY + ":last", JSON.stringify({ hub: r.hub }));
-            linkSync().then(function (ok) {
-              toast(ok ? "Linked. Progress now goes to Study Hub." : "Linked. Progress goes to Study Hub when it is open.");
-              var at = location.hash.replace(/^#/, "") || "home";
-              if (at === "home" || at === "settings") route();
-            });
-          }).catch(function () { show("Study Hub was closed. Open it and press Link again."); });
-        }, 1200);
-      })();
-    }).catch(function () { show("Study Hub isn't open on this computer. Open it, then press Link again."); });
+    var until = Date.now() + 180000, turn = askLink.turn = (askLink.turn || 0) + 1;
+    // Study Hub answers only after the student opens the linking there, so that no web site can ask.
+    (function ask() {
+      if (turn !== askLink.turn) return;
+      linkPost("ask", {}).then(function (got) {
+        if (got.ok) return linkAsked(got, show);
+        if (got.waiting) return show("Study Hub shows a request of another page. Press Don't allow there, then start again.");
+        throw new Error();
+      }).catch(function () {
+        if (Date.now() > until) return show("Study Hub did not answer. Open it on this computer, then press Link again.");
+        show("Now open Study Hub on this computer, go to Settings and press “Link a browser copy”. This page then goes on by itself.");
+        setTimeout(ask, 2000);
+      });
+    })();
+  }
+  function linkAsked(ask, show) {
+    var text = "Now press Allow in the Study Hub window. The number there must be " + ask.code + ".";
+    show(text);
+    (function wait() {
+      setTimeout(function () {
+        linkPost("ask", { id: ask.id }).then(function (r) {
+          if (r.answer === "waiting") { show(text); return wait(); }
+          if (r.answer !== "yes") return show(r.answer === "no" ? "Not linked." : "The request ran out. Press Link again.");
+          var old = readStore(LINKKEY + ":last");
+          if (!old || old.hub !== r.hub) {     // another Study Hub: what was sent to the old one does not count
+            COURSES.forEach(function (c) { localStorage.removeItem(linkKey(c.course)); });
+            localStorage.removeItem(LINKKEY + ":pet");
+          }
+          LINK = { key: r.key, hub: r.hub };
+          localStorage.setItem(LINKKEY, JSON.stringify(LINK));
+          localStorage.setItem(LINKKEY + ":last", JSON.stringify({ hub: r.hub }));
+          linkSync().then(function (ok) {
+            toast(ok ? "Linked. Progress now goes to Study Hub." : "Linked. Progress goes to Study Hub when it is open.");
+            var at = location.hash.replace(/^#/, "") || "home";
+            if (at === "home" || at === "settings") route();
+          });
+        }).catch(function () { show("The request ran out or Study Hub was closed. Press Link again."); });
+      }, 1200);
+    })();
   }
   function linkBanner() {     // on the home page of a copy opened as a file, until it is linked or put away
     try { if (DESKTOP || LINK || location.protocol !== "file:" || localStorage.getItem(LINKKEY + ":hide")) return ""; } catch (e) { return ""; }
     return '<div class="desktop-upload-banner" id="link-banner"><span class="link-msg">Progress in this copy is saved only in this browser. Link it to send it to Study Hub.</span><span class="row"><button class="btn-primary link-go">Link to Study Hub</button><button id="link-hide">Not now</button></span></div>';
   }
   function linkCard() {
-    if (DESKTOP) return DESKTOP.links ? '<div class="card"><h3>Linked Browser Copies</h3><p class="field-hint">Practice apps in ' + (DESKTOP.links > 1 ? DESKTOP.links + " browsers" : "one browser") + ' send their progress here.</p><div class="row"><button id="unlink-all">End ' + (DESKTOP.links > 1 ? "these links" : "this link") + "</button></div></div>" : "";
+    if (DESKTOP) return '<div class="card"><h3>Linked Browser Copies</h3><p class="field-hint">' + (DESKTOP.links ? "Practice apps in " + (DESKTOP.links > 1 ? DESKTOP.links + " browsers" : "one browser") + " send their progress here." : "A practice app opened in a browser can send its progress here.") +
+      ' To link one, press Link to Study Hub there and the button here.</p><div class="row"><button id="link-open">Link a browser copy</button>' + (DESKTOP.links ? '<button id="unlink-all">End ' + (DESKTOP.links > 1 ? "these links" : "this link") + "</button>" : "") + "</div></div>";
     return '<div class="card"><h3>Study Hub Link</h3>' + (LINK ?
       '<p class="field-hint" id="link-status">' + esc(linkText()) + '</p><div class="row"><button id="link-now">Sync now</button><button id="link-end">End the link</button></div>' :
       '<p class="field-hint link-msg">Saves this copy\'s progress in Study Hub too. Works on the computer that has Study Hub, while it is open.</p><div class="row"><button class="link-go">Link to Study Hub</button></div>') + "</div>";
@@ -410,6 +428,7 @@
     on("#link-hide", "click", function () { localStorage.setItem(LINKKEY + ":hide", "1"); $view.querySelector("#link-banner").remove(); toast("You can link it later in Settings."); });
     on("#link-now", "click", function () { linkSync().then(function (ok) { if (ok) toast("Up to date with Study Hub"); }); });
     on("#link-end", "click", function () { var key = LINK.key; forgetLink(); _link.state = ""; _link.at = 0; linkPost("remove", { key: key }).catch(function () {}); views.settings(); });
+    on("#link-open", "click", function () { desktopPost("/api/link-open", {}).then(function (res) { toast(res.ok ? "Waiting for the browser copy. A number to compare shows here in a moment." : "Rebuild Study Hub first: guide.py desktop-build"); }); });
     on("#unlink-all", "click", function () { desktopPost("/api/unlink", {}).then(function () { DESKTOP.links = 0; views.settings(); toast("Those copies save only in their own browser now"); }); });
   }
   // An import or a reset in a linked copy changes Study Hub too, so it needs Study Hub open and everything sent first.
@@ -423,10 +442,44 @@
 
   // ---------- storage ----------
   function defaultSettings() {
-    return { provider: "gemini", apiKey: "", model: "", newPerDay: 20, retention: 0.9, coverOpts: false, sounds: false, liked: Object.keys(TECHNIQUES) };
+    return { provider: "gemini", model: "", newPerDay: 20, retention: 0.9, coverOpts: false, sounds: false, liked: Object.keys(TECHNIQUES) };
   }
   function newPerDay() { return SET.newPerDay != null ? SET.newPerDay : 20; }
   function loadSettings() {
+    var s = readSettings();
+    if (typeof s.apiKey === "string") _oldKey = s.apiKey;      // from a version that kept it among the settings
+    delete s.apiKey;
+    if (DESKTOP && DESKTOP.settings) delete DESKTOP.settings.apiKey;
+    return s;
+  }
+  function takeOldKey() {
+    try { _aiKey = sessionStorage.getItem(AIKEY) || localStorage.getItem(AIKEY) || ""; } catch (e) {}
+    if (!_oldKey) return;
+    if (DESKTOP && !DESKTOP.aiKey) _aiKey = _oldKey;       // an older Study Hub.exe: it still keeps the key itself
+    else if (!hasAI()) keepKey(_oldKey, true);
+    try { if (localStorage.getItem(SETKEY)) localStorage.setItem(SETKEY, JSON.stringify(SET)); } catch (e) {}
+  }
+  function keyRemembered() { try { return !!localStorage.getItem(AIKEY); } catch (e) { return false; } }
+  function keepKey(key, remember) {
+    if (DESKTOP && DESKTOP.aiKey) {
+      return desktopPost("/api/ai-key", { key: key }).then(function (res) {
+        if (!res.ok) throw new Error(res.error || "not saved");
+        DESKTOP.aiKey = res.aiKey;
+      });
+    }
+    _aiKey = key;
+    if (DESKTOP) { queueDesktopSettings({ apiKey: key }, null); return Promise.resolve(); }
+    try {
+      sessionStorage.removeItem(AIKEY); localStorage.removeItem(AIKEY);
+      if (key) (remember ? localStorage : sessionStorage).setItem(AIKEY, key);
+    } catch (e) {}
+    return Promise.resolve();
+  }
+  function getKey() {
+    if (!DESKTOP || !DESKTOP.aiKey) return Promise.resolve(_aiKey);
+    return desktopPost("/api/ai-key", {}).then(function (res) { return res.key || ""; });
+  }
+  function readSettings() {
     var d = defaultSettings();
     if (DESKTOP && DESKTOP.settings && typeof DESKTOP.settings === "object" && Object.keys(DESKTOP.settings).length) {
       for (var dk in d) if (!(dk in DESKTOP.settings)) DESKTOP.settings[dk] = d[dk];
@@ -436,7 +489,7 @@
       var s = JSON.parse(localStorage.getItem(SETKEY));
       if (isObj(s)) {
         for (var k in d) if (!(k in s)) s[k] = d[k];
-        if (DESKTOP) queueDesktopSettings(s, null);
+        if (DESKTOP) { var own = Object.assign({}, s); delete own.apiKey; queueDesktopSettings(own, null); }
         return s;
       }
     } catch (e) {}
@@ -489,8 +542,8 @@
     }
     if (!DESKTOP) SAVED[course] = raw;
     if (!isObj(s)) return blank();
-    if (s.settings && s.settings.apiKey && !SET.apiKey) {
-      SET.apiKey = s.settings.apiKey; SET.model = s.settings.model; SET.provider = s.settings.provider || "gemini";
+    if (s.settings && s.settings.apiKey && !hasAI()) {
+      keepKey(s.settings.apiKey, true); SET.model = s.settings.model; SET.provider = s.settings.provider || "gemini";
       saveSettings();
     }
     delete s.settings;
@@ -506,7 +559,7 @@
     if (!Object.keys(changed).length) return;
     try {
       var now = parseJson(localStorage.getItem(SETKEY));
-      if (isObj(now) && !DESKTOP) Object.keys(now).forEach(function (k) { if (!(k in changed)) SET[k] = now[k]; });
+      if (isObj(now) && !DESKTOP) Object.keys(now).forEach(function (k) { if (!(k in changed) && k !== "apiKey") SET[k] = now[k]; });
       localStorage.setItem(SETKEY, JSON.stringify(SET));
     } catch (e) {}
     noteSettings();
@@ -567,13 +620,9 @@
   function esc(s) { return MD.escapeHtml(s == null ? "" : s); }
   function md(s) {
     var div = document.createElement("div");
-    div.innerHTML = MD.toHtml(s || "");
+    div.innerHTML = MD.toHtml(s || "");     // without anything that could run or load something
     MD.convertCallouts(div);
     div.querySelectorAll("table").forEach(boxTable);
-    div.querySelectorAll("script,iframe,object,embed,style").forEach(function (n) { n.remove(); });
-    div.querySelectorAll("*").forEach(function (n) {
-      Array.prototype.slice.call(n.attributes).forEach(function (a) { if (/^on/i.test(a.name)) n.removeAttribute(a.name); });
-    });
     return div.innerHTML;
   }
   function mdInteractive(s) {
@@ -691,7 +740,7 @@
     var l = (c || D).language;
     return l === "ro" ? "Romanian" : l === "en" ? "English" : (l || "English");
   }
-  function hasAI() { return !!SET.apiKey; }
+  function hasAI() { return DESKTOP && DESKTOP.aiKey ? !!DESKTOP.aiKey.saved : !!_aiKey; }
   function provider() { return PROVIDERS[SET.provider] ? SET.provider : "gemini"; }
   function parseAiJson(txt) {
     var t = String(txt || ""), a = t.indexOf("{"), b = t.lastIndexOf("}");
@@ -728,8 +777,10 @@
         throw new Error(late ? "The AI took too long to answer. Try again." : "Could not reach " + PROVIDERS[provider()].label + ". Check your internet connection.");
       });
   }
-  function ai(system, turns, json) {
-    var p = provider(), key = SET.apiKey, model = aiModel(p), call;
+  function ai(system, turns, json) { return getKey().then(function (key) { return askAI(key, system, turns, json); }); }
+  // A new provider's address also goes into AI_HOSTS (app_host.py) and APP_POLICY (guide.py), or the page may not reach it.
+  function askAI(key, system, turns, json) {
+    var p = provider(), model = aiModel(p), call;
     if (p === "openai") {
       var body = { model: model, messages: [{ role: "system", content: system }].concat(turns.map(function (t) {
         return { role: t.role === "model" ? "assistant" : "user", content: t.text }; })) };
@@ -771,19 +822,83 @@
   }
 
   // ---------- varied numeric drills ----------
-  var EXPR_FN = { exp: "Math.exp", log: "Math.log", ln: "Math.log", sqrt: "Math.sqrt", abs: "Math.abs", pow: "Math.pow", min: "Math.min", max: "Math.max", round: "Math.round" };
+  // Works a formula out itself instead of running it as a program. The same rules as eval_expr in guide.py:
+  // + - * / ** ( ) [ ], numbers, input names and these functions.
+  var EXPR_FN = {
+    exp: Math.exp, sqrt: Math.sqrt, abs: Math.abs,
+    log: function (x, base) { return base === undefined ? Math.log(x) : Math.log(x) / Math.log(base); },
+    ln: function (x) { return Math.log(x); },
+    pow: function (x, y) { return Math.pow(x, y); },
+    round: function (x, digits) {       // a half goes to the even neighbour, as in Python
+      digits = digits || 0;
+      if (!(digits >= 0 && digits <= 20 && digits % 1 === 0)) throw new Error("wrong use of round");
+      if (!(Math.abs(x) < 1e20)) return x;
+      var near = Math.abs(x).toFixed(digits), all = Math.abs(x).toFixed(digits + 60), cut = all.slice(0, digits ? -60 : -61);
+      return (x < 0 ? -1 : 1) * (/50{59}$/.test(all) && /[02468]$/.test(cut) ? cut : near);
+    },
+    min: function () { return Math.min.apply(null, exprList(arguments)); },
+    max: function () { return Math.max.apply(null, exprList(arguments)); },
+    sum: function () { return exprList(arguments).reduce(function (x, y) { return x + exprNumber(y); }, 0); }
+  };
+  var EXPR_ARGS = { exp: 1, sqrt: 1, abs: 1, ln: 1, log: 2, pow: 2, round: 2 };
+  function exprList(args) { return args.length === 1 && Array.isArray(args[0]) ? args[0] : Array.prototype.slice.call(args); }
+  function exprNumber(x) { if (typeof x !== "number") throw new Error("a number is missing"); return x; }
   function evalExpr(expr, values) {
-    if (!/^[\w\s.+\-*\/(),[\]]*$/.test(expr)) throw new Error("bad expression");
-    var names = Object.keys(values);
-    var bad = (expr.match(/[A-Za-z_]\w*/g) || []).filter(function (n) { return names.indexOf(n) < 0 && !EXPR_FN[n] && n !== "sum"; });
-    if (bad.length) throw new Error("unknown " + bad.join(", "));
-    var js = expr.replace(/\b(exp|log|ln|sqrt|abs|pow|min|max|round)\b(?=\s*\()/g, function (m) { return EXPR_FN[m]; });
-    var sum = function () {
-      var a = Array.isArray(arguments[0]) ? arguments[0] : Array.prototype.slice.call(arguments);
-      return a.reduce(function (x, y) { return x + y; }, 0);
-    };
-    /* eslint-disable-next-line no-new-func */
-    return Function.apply(null, names.concat(["sum", '"use strict"; return (' + js + ");"])).apply(null, names.map(function (n) { return values[n]; }).concat([sum]));
+    expr = String(expr);
+    var toks = expr.match(/\s+|(?:\d+\.?\d*|\.\d+)(?:[eE][+\-]?\d+)?(?![\w.])|[A-Za-z_\u0080-\uffff][\w\u0080-\uffff]*|\*\*|[+\-*\/(),[\]]/g) || [], at = 0;
+    if (expr.length > 1000 || toks.join("") !== expr) throw new Error("bad expression");
+    toks = toks.filter(function (t) { return t.trim(); });
+    function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+    function next(t) { if (toks[at] !== t) return false; at++; return true; }
+    function need(t) { if (!next(t)) throw new Error("bad expression"); }
+    function list(end) {
+      var out = [];
+      while (!next(end)) { out.push(plus()); if (toks[at] !== end) need(","); }
+      return out;
+    }
+    function plus() {
+      var x = times(), op;
+      while ((op = toks[at]) === "+" || op === "-") { at++; var y = exprNumber(times()); x = op === "+" ? exprNumber(x) + y : exprNumber(x) - y; }
+      return x;
+    }
+    function times() {
+      var x = sign(), op;
+      while ((op = toks[at]) === "*" || op === "/") { at++; var y = exprNumber(sign()); if (op === "/" && !y) throw new Error("division by zero"); x = op === "*" ? exprNumber(x) * y : exprNumber(x) / y; }
+      return x;
+    }
+    function sign() {
+      if (next("-")) return -exprNumber(sign());
+      if (next("+")) return exprNumber(sign());
+      var x = item();
+      return next("**") ? Math.pow(exprNumber(x), exprNumber(sign())) : x;      // 2 ** 3 ** 2 is 2 ** 9, and -2 ** 2 is -4
+    }
+    function item() {
+      var x = value();
+      while (next("[")) {
+        var i = exprNumber(plus()); need("]");
+        if (!Array.isArray(x)) throw new Error("not a list");
+        x = x[i < 0 ? i + x.length : i];
+        if (x === undefined) throw new Error("not in the list");
+      }
+      return x;
+    }
+    function value() {
+      var t = toks[at++];
+      if (t === "(") { var x = plus(); need(")"); return x; }
+      if (t === "[") return list("]");
+      if (/^[\d.]/.test(t || "")) return +t;
+      if (toks[at] === "(" && has(EXPR_FN, t)) {
+        at++;
+        var args = list(")");
+        if (!args.length || (has(EXPR_ARGS, t) && (args.length > EXPR_ARGS[t] || args.some(function (a) { return typeof a !== "number"; })))) throw new Error("wrong use of " + t);
+        return EXPR_FN[t].apply(null, args);
+      }
+      if (t && has(values, t)) return values[t];
+      throw new Error("unknown " + t);
+    }
+    var out = plus();
+    if (at !== toks.length) throw new Error("bad expression");
+    return exprNumber(out);
   }
   // The numbers a drill's text states, each with every value it can mean ("5%" is 5 or 0.05, "8,300" is 8300 or 8.3).
   function numbersIn(text) {
@@ -2445,12 +2560,18 @@
   }
 
   // 7. Settings (#settings)
+  function keyNote() {
+    if (!DESKTOP) return keyRemembered() ? "It is saved in this browser." : "It is forgotten when you close this tab.";
+    if (DESKTOP.aiKey && !DESKTOP.aiKey.kept) return "This computer has no place to keep it safely, so it is forgotten when you close Study Hub.";
+    return DESKTOP.aiKey ? "It is saved encrypted on this computer." : "It is saved only on this computer.";
+  }
   views.settings = function () {
     var pv = provider();
     h('<div class="page-header"><div><h1 class="page-title">Settings</h1><p class="page-subtitle">Optional Live AI key, FSRS-6 scheduling, memory techniques, and progress backup.</p></div></div>' +
-      '<div class="card"><h3>Live AI (optional)</h3><p class="field-hint">Checks your Feynman explanations point by point, and enables the live Feynman student, Socratic drill hints, alternative test explanations, and generated memory aids. Your key is saved only ' + (DESKTOP ? "on this computer" : "in this browser") + ' and sent only to the provider you choose.</p>' +
+      '<div class="card"><h3>Live AI (optional)</h3><p class="field-hint">Checks your Feynman explanations point by point, and enables the live Feynman student, Socratic drill hints, alternative test explanations, and generated memory aids. Your key is sent only to the provider you choose. ' + keyNote() + "</p>" +
       '<div class="row" style="margin-top:0.5rem"><select id="prov">' + Object.keys(PROVIDERS).map(function (k) { return '<option value="' + k + '"' + (k === pv ? " selected" : "") + ">" + PROVIDERS[k].label + "</option>"; }).join("") + "</select>" +
-      '<input type="password" id="key" style="flex:1;min-width:180px" placeholder="API key" value="' + esc(SET.apiKey) + '"><input type="text" id="model" value="' + esc(aiModel(pv)) + '" title="Model ID"><button class="btn-primary" id="savekey">Save</button><button id="testkey">Test</button></div>' +
+      '<input type="password" id="key" style="flex:1;min-width:180px" autocomplete="off" placeholder="' + (hasAI() ? "API key (saved)" : "API key") + '"><input type="text" id="model" value="' + esc(aiModel(pv)) + '" title="Model ID"><button class="btn-primary" id="savekey">Save</button><button id="testkey">Test</button>' + (hasAI() ? '<button id="dropkey">Remove key</button>' : "") + "</div>" +
+      (DESKTOP ? "" : '<label class="check"><input type="checkbox" id="rememberkey"' + (keyRemembered() ? " checked" : "") + "> Remember the key in this browser. It is not encrypted there, so leave this off on a shared computer.</label>") +
       '<p class="field-hint" id="where" style="margin-top:0.4rem">Get a key at ' + PROVIDERS[pv].where + ".</p></div>" +
       '<div class="card"><h3>Active Recall (FSRS-6 scheduler)</h3><div class="row"><label>New cards per day <input type="number" id="npd" min="0" max="200" value="' + newPerDay() + '" style="width:90px"></label>' +
       '<label>Target retention <input type="number" id="ret" min="0.75" max="0.97" step="0.01" value="' + (SET.retention || 0.9) + '" style="width:90px"></label></div></div>' +
@@ -2462,15 +2583,22 @@
       '<button id="export">Export progress</button><label class="btn">Import <input type="file" id="import" accept=".json" hidden></label>'+ (!(HUB && ALL) && hasBackup(D.course) ? '<button id="restore">Undo last import or reset (' + esc(hasBackup(D.course)) + ")</button>" : "") + '<span class="spacer"></span><button class="bad" id="reset">Reset progress (' + esc(HUB && ALL ? "all courses" : D.course) + ")</button></div></div>" +
       (DESKTOP ? '<div class="card"><h3>SQLite Database <span class="desktop-badge">Active</span></h3><p class="field-hint">All answers, FSRS-6 intervals, Feynman scores, and settings save automatically to your local SQLite database. <code>/study-review</code> reads it directly — no manual JSON export needed. Progress made in a practice app opened in your browser comes here too once you press Link to Study Hub in that app.</p><p class="field-hint"><code>' + esc(DESKTOP.dbPath) + "</code></p></div>" : ""));
 
-    function readAI() { SET.provider = $view.querySelector("#prov").value; SET.apiKey = $view.querySelector("#key").value.trim(); SET.model = $view.querySelector("#model").value.trim() || PROVIDERS[SET.provider].model; saveSettings(); }
+    function readAI() {
+      var box = $view.querySelector("#key"), typed = box.value.trim(), remember = $view.querySelector("#rememberkey");
+      SET.provider = $view.querySelector("#prov").value; SET.model = $view.querySelector("#model").value.trim() || PROVIDERS[SET.provider].model; saveSettings();
+      if (!typed && (DESKTOP || !hasAI())) return Promise.resolve();
+      return keepKey(typed || _aiKey, !!remember && remember.checked).then(function () { box.value = ""; box.placeholder = "API key (saved)"; });
+    }
+    function notSaved(e) { toast("The key was not saved: " + e.message); }
     on("#prov", "change", function (e) {
       var k = e.target.value, m = $view.querySelector("#model");
       var isDef = Object.keys(PROVIDERS).some(function (x) { return PROVIDERS[x].model === m.value || PROVIDERS[x].old.indexOf(m.value) >= 0; });
       if (!m.value || isDef) m.value = PROVIDERS[k].model;
       $view.querySelector("#where").textContent = "Get a key at " + PROVIDERS[k].where + ".";
     });
-    on("#savekey", "click", function () { readAI(); toast("Saved"); });
-    on("#testkey", "click", function () { readAI(); ai("Reply OK.", [{ role: "user", text: "ping" }]).then(function () { toast("AI connection works"); }, function (e) { toast("AI error: " + e.message); }); });
+    on("#savekey", "click", function () { readAI().then(function () { views.settings(); toast("Saved"); }).catch(notSaved); });
+    on("#dropkey", "click", function () { keepKey("", false).then(function () { views.settings(); toast("The key was removed"); }).catch(notSaved); });
+    on("#testkey", "click", function () { readAI().then(function () { return ai("Reply OK.", [{ role: "user", text: "ping" }]).then(function () { toast("AI connection works"); }, function (e) { toast("AI error: " + e.message); }); }).catch(notSaved); });
     on("#npd", "change", function (e) { var v = parseInt(e.target.value, 10); SET.newPerDay = isNaN(v) ? 20 : Math.max(0, v); saveSettings(); });
     on("#set-sounds", "change", function (e) { SET.sounds = !!e.target.checked; saveSettings(); if (window.StudyUI) window.StudyUI.setSounds(SET.sounds); });
     GAME.wireSettings(); wireLink();

@@ -44,6 +44,21 @@ This workspace turns your lecture and seminar files, recordings and video links 
 
 The pictures show the sample course that comes with the kit, with example progress. No real course is in them.
 
+## How to download
+
+1. At the top of this GitHub page, click the green **Code** button, then **Download ZIP**.
+2. Unzip it (on Windows: right-click the file, then **Extract All**) and move the folder to where you keep your study material.
+3. Install [Python](https://www.python.org/downloads/) 3.10 or newer if you don't have it. On Windows, tick **Add Python to PATH** in the installer.
+4. Open a terminal in the unzipped folder and run these two lines, one at a time:
+   ```
+   python -m pip install pypdf
+   python _system/tools/guide.py desktop-build
+   ```
+   The second one builds the **Study Hub** app. It takes 2-5 minutes and needs the internet.
+5. Open the folder in your AI agent (Claude Code, Codex, Cursor and others) and [add your first course](#add-a-course).
+
+On a Mac or Linux, or if a step doesn't work, see the [full setup](#one-time-setup).
+
 ## Which AI agents it works with
 
 It works with any AI agent that can read a project folder, and with chat apps:
@@ -239,15 +254,16 @@ by your own results. Research doesn't support teaching to a "learning style", so
 app goes by what actually works for you.
 
 **Live AI (optional).** In Settings, choose a provider (Google Gemini, OpenAI or
-Anthropic Claude) and paste that provider's API key. The key is stored in your
-browser, or in `_hub/study_guides.db` if you use the desktop app, and is sent only to that provider. Don't share
-that file. Default models: `gemini-3.8-flash`, `gpt-6-luna`, `claude-haiku-5-5`. Model
+Anthropic Claude) and paste that provider's API key. It is sent only to that provider. The desktop app
+keeps it encrypted for your Windows account, in the Mac's keychain or in the Linux keyring; without a keyring it forgets
+the key when you close it. In a browser the key is forgotten with the tab, unless you tick **Remember the key in this
+browser**, which saves it there unencrypted. Give the key a spending limit at the provider. Default models: `gemini-3.8-flash`, `gpt-6-luna`, `claude-haiku-5-5`. Model
 names change, so edit the field if a call fails, and use the Test button to check.
 
 Progress is saved in `_hub/study_guides.db` in this folder, the same for the Study Hub and every course. Use
 Settings → Export progress to back it up or move it to another computer. The one-file version keeps its own progress,
-in the browser that opens it. On the computer that has Study Hub, open both, press **Link to Study Hub** in the browser
-and **Allow** in Study Hub: from then on progress goes both ways whenever both are open. One link covers every course in
+in the browser that opens it. On the computer that has Study Hub, open both. Press **Link to Study Hub** in the browser,
+then **Settings → Link a browser copy** in Study Hub, compare the number and press **Allow**: from then on progress goes both ways whenever both are open. One link covers every course in
 that browser. On a phone, use Export there and Import in the app.
 
 ## Study Hub: one app for every course

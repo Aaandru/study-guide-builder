@@ -9,6 +9,8 @@ powered by pywebview (Edge WebView2 on Windows). Falls back to Edge/Chrome
 from __future__ import annotations
 
 import argparse
+import base64
+import ctypes
 import datetime
 import hashlib
 import functools
@@ -185,6 +187,7 @@ class StudyDB:
         self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False, timeout=15)
         self._conn.execute("PRAGMA journal_mode=WAL;")
         self._conn.execute("PRAGMA synchronous=NORMAL;")
+        self._conn.execute("PRAGMA secure_delete=ON;")      # what is deleted is overwritten, not only marked as free
         self._init_schema()
 
     def _init_schema(self) -> None:
@@ -419,6 +422,42 @@ class StudyDB:
                     (json.dumps(theme), ts_str),
                 )
 
+    # ----- the AI key. Only its encrypted form is ever saved here; see AiKey.
+
+    def get_sealed_key(self) -> str:
+        with self._lock:
+            row = self._conn.execute("SELECT value_json FROM app_settings WHERE key = 'ai_key'").fetchone()
+        return str(json.loads(row[0])) if row else ""
+
+    def set_sealed_key(self, sealed: str) -> None:
+        with self._lock, self._conn:
+            if sealed:
+                self._conn.execute("INSERT OR REPLACE INTO app_settings (key, value_json, updated_at) VALUES ('ai_key', ?, ?)",
+                                   (json.dumps(sealed), now_iso()))
+            else:
+                self._conn.execute("DELETE FROM app_settings WHERE key = 'ai_key'")
+
+    def take_plain_key(self) -> str:
+        """The readable key that versions before 1.9 kept among the settings. It is removed from the file."""
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            row = self._conn.execute("SELECT value_json FROM app_settings WHERE key = 'settings'").fetchone()
+            try:
+                settings = json.loads(row[0]) if row else {}
+            except Exception:
+                settings = {}
+            if not isinstance(settings, dict) or "apiKey" not in settings:
+                return ""
+            key = settings.pop("apiKey")
+            self._conn.execute("UPDATE app_settings SET value_json = ? WHERE key = 'settings'", (json.dumps(settings, ensure_ascii=False),))
+        with self._lock:
+            for clean in ("VACUUM", "PRAGMA wal_checkpoint(TRUNCATE)"):     # old copies of the row in free pages and in the log file
+                try:
+                    self._conn.execute(clean).fetchall()
+                except sqlite3.OperationalError:
+                    pass    # another window is open; what is deleted was overwritten all the same
+        return key if isinstance(key, str) else ""
+
     # ----- linked browser copies. All of it is in the database, because each window is a program of its own.
 
     def _info(self, key: str):
@@ -434,9 +473,28 @@ class StudyDB:
             self._conn.execute("INSERT OR IGNORE INTO link_info (key, value_json) VALUES ('hub_id', ?)", (json.dumps(secrets.token_hex(8)),))
             return self._info("hub_id")
 
-    def ask_link(self) -> dict:
+    def open_links(self) -> None:
+        """The student pressed "Link a browser copy": for a few minutes, one page may ask. Nobody can ask at another time."""
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM link_info WHERE key = 'ask'")
+            self._set_info("open", time.time())
+
+    def links_wanted(self) -> bool:
+        """Whether browser copies have any business here: one is linked, was linked, or may ask now."""
+        with self._lock:
+            opened = self._info("open")
+            return bool(self._info("linked") or self._info("ask") or (opened and 0 <= time.time() - opened < ASK_SECONDS)
+                        or self._conn.execute("SELECT 1 FROM links LIMIT 1").fetchone())
+
+    def ask_link(self) -> dict | None:
+        """A page's request to link. None unless the student opened the linking; each opening is good for one request."""
         ask = {"id": secrets.token_urlsafe(18), "code": f"{secrets.randbelow(10000):04d}", "ts": time.time(), "ok": None}
         with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            opened = self._info("open")
+            if not opened or not 0 <= time.time() - opened < ASK_SECONDS:
+                return None
+            self._conn.execute("DELETE FROM link_info WHERE key = 'open'")
             self._set_info("ask", ask)
         return ask
 
@@ -466,6 +524,7 @@ class StudyDB:
             self._conn.execute("DELETE FROM link_info WHERE key = 'ask'")
             if not ask["ok"]:
                 return {"answer": "no"}
+            self._set_info("linked", True)
             key = secrets.token_urlsafe(32)
             self._conn.execute("INSERT INTO links (key_hash, made_at, used_at) VALUES (?, ?, ?)",
                                (hashlib.sha256(key.encode()).hexdigest(), now_iso(), now_iso()))
@@ -530,6 +589,99 @@ class StudyDB:
         return {"courses": int(n_courses), "events": int(n_events)}
 
 
+# ---------- the AI key ----------
+
+class _Blob(ctypes.Structure):
+    _fields_ = [("size", ctypes.c_uint32), ("data", ctypes.c_void_p)]
+
+
+def _windows_seal(data: bytes, seal: bool) -> bytes:
+    """Encrypt or decrypt with the key Windows keeps for this Windows account (DPAPI)."""
+    def blob(raw: bytes):
+        buf = ctypes.create_string_buffer(raw, len(raw))
+        return _Blob(len(raw), ctypes.cast(buf, ctypes.c_void_p)), buf
+    crypt, kernel = ctypes.WinDLL("crypt32"), ctypes.WinDLL("kernel32")
+    call = crypt.CryptProtectData if seal else crypt.CryptUnprotectData
+    call.argtypes = [ctypes.POINTER(_Blob), ctypes.c_void_p, ctypes.POINTER(_Blob), ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(_Blob)]
+    kernel.LocalFree.argtypes = [ctypes.c_void_p]
+    source, keep = blob(data)
+    extra, keep2 = blob(b"study-guides ai key")
+    out = _Blob()
+    if not call(ctypes.byref(source), None, ctypes.byref(extra), None, None, 1, ctypes.byref(out)):     # 1: never ask on screen
+        raise OSError("Windows could not " + ("encrypt" if seal else "decrypt") + " the key.")
+    try:
+        return ctypes.string_at(out.data, out.size)
+    finally:
+        kernel.LocalFree(out.data)
+
+
+class AiKey:
+    """The student's AI key, kept by the system: encrypted for the Windows account, in the Mac's keychain or in the Linux
+    keyring. Where none of them works it stays in memory until Study Hub is closed. It is never written down readable."""
+    SERVICE = "Study Guides AI key"
+
+    def __init__(self, db: StudyDB, account: str | None = None):
+        self.db = db
+        self.account = account or db.hub_id()
+        self.memory = ""
+        self._saved, self._looked = False, float("-inf")
+        plain = db.take_plain_key()
+        if plain and not self.get():
+            try:
+                self.set(plain)
+            except ValueError:
+                pass    # not a key
+
+    def _run(self, *cmd, text: str = "") -> str:
+        r = subprocess.run(cmd, input=text, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+        return r.stdout.strip() if r.returncode == 0 else ""
+
+    def _load(self) -> str:
+        try:
+            if sys.platform.startswith("win"):
+                sealed = self.db.get_sealed_key()
+                return _windows_seal(base64.b64decode(sealed), False).decode("utf-8") if sealed else ""
+            if sys.platform == "darwin":
+                return self._run("/usr/bin/security", "find-generic-password", "-a", self.account, "-s", self.SERVICE, "-w")
+            return self._run("secret-tool", "lookup", "service", self.SERVICE, "account", self.account)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return ""       # no keyring here, or the folder came from another computer or account
+
+    def _save(self, key: str) -> None:
+        """The key goes to the system's tools through their input, because other programs can read a command line."""
+        try:
+            if sys.platform.startswith("win"):
+                self.db.set_sealed_key(base64.b64encode(_windows_seal(key.encode("utf-8"), True)).decode() if key else "")
+            elif sys.platform == "darwin":
+                who = f'-a "{self.account}" -s "{self.SERVICE}"'
+                self._run("/usr/bin/security", "-i", text=f'add-generic-password -U {who} -w "{key}"\n' if key else f"delete-generic-password {who}\n")
+            elif key:
+                self._run("secret-tool", "store", f"--label={self.SERVICE}", "service", self.SERVICE, "account", self.account, text=key)
+            else:
+                self._run("secret-tool", "clear", "service", self.SERVICE, "account", self.account)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    def get(self) -> str:
+        return self.memory or self._load()
+
+    def set(self, key: str) -> None:
+        key = key.strip()
+        if key and not re.fullmatch(r"[A-Za-z0-9_.:/+=~\-]{8,500}", key):
+            raise ValueError("That does not look like an API key.")
+        self.memory = ""
+        self._save(key)
+        if self._load() != key:
+            self.memory = key
+        self._looked = float("-inf")
+
+    def status(self) -> dict:
+        """Looked up at most once a minute: every open window asks for it every few seconds."""
+        if time.monotonic() - self._looked > 60:
+            self._saved, self._looked = bool(self.get()), time.monotonic()
+        return {"saved": self._saved, "kept": not self.memory}
+
+
 def safe_course_name(raw: str) -> str:
     name = (raw or "").strip()
     if not name or name in (".", ".."):
@@ -589,8 +741,10 @@ def find_course_folder(ws: Path, course_name: str) -> Path:
     root = ws / "Courses"
     if not root.is_dir():
         return safe_course_dir(ws, course_name)
+    if not course_name.strip(" ."):     # "." is the Courses folder itself, and Windows reads ". " and "..." the same way
+        raise ValueError("Course name cannot be empty.")
     direct = root / course_name
-    if direct.is_dir() and not (".." in course_name or "/" in course_name or "\\" in course_name):
+    if direct.is_dir() and not BAD_COURSE_CHARS.search(course_name) and direct.resolve().parent == root.resolve():
         return direct.resolve()
     for d in root.iterdir():
         if not d.is_dir():
@@ -673,8 +827,47 @@ def pick_material_files(window_ref: dict) -> list[str]:
         return []
 
 
+def script_json(obj) -> str:
+    """JSON that is safe to put inside a <script> element."""
+    return json.dumps(obj, ensure_ascii=False).replace("<", "\\u003c")
+
+
+# The addresses the Live AI may talk to. Keep in step with ai() in _system/app/app.js and APP_POLICY in _system/tools/guide.py.
+AI_HOSTS = "https://generativelanguage.googleapis.com https://api.openai.com https://api.anthropic.com"
+
+
+def page_policy(html: str) -> str:
+    """The page may run only its own scripts and talk only to this app and the AI providers, whatever a course's text holds."""
+    inline = [base64.b64encode(hashlib.sha256(s.encode("utf-8")).digest()).decode() for s in re.findall(r"<script>(.*?)</script>", html, re.S)]
+    return ("default-src 'none'; script-src 'self' " + " ".join(f"'sha256-{h}'" for h in inline)
+            + "; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; "
+            f"connect-src 'self' {AI_HOSTS}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
+
+class Access:
+    """What a program needs to reach this window. The page is at an address nobody can guess. A browser gets a ticket that
+    opens it once, because other users of the computer can read a program's command line."""
+
+    def __init__(self):
+        self.token = secrets.token_urlsafe(24)      # for the requests of the page
+        self.page = secrets.token_urlsafe(24)       # the folder the page is in
+        self._tickets: set = set()
+
+    def ticket(self) -> str:
+        t = secrets.token_urlsafe(24)
+        self._tickets.add(t)
+        return t
+
+    def use(self, ticket: str) -> bool:
+        try:
+            self._tickets.remove(ticket)
+            return True
+        except KeyError:
+            return False
+
+
 def onboarding_html(boot: dict) -> str:
-    boot_json = json.dumps(boot, ensure_ascii=False).replace("</", "<\\/")
+    boot_json = script_json(boot)
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -756,11 +949,14 @@ def make_handler(
     db: StudyDB,
     static_root: Path | None,
     initial_course: str,
-    token: str,
+    access: Access,
     window_ref: dict,
+    ai_key: AiKey,
 ):
-    def build_boot(include_token: bool = True) -> dict:
-        boot = {
+    link_opened = window_ref.setdefault("link_opened", threading.Event())
+
+    def build_boot() -> dict:
+        return {
             "desktop": True,
             "dbPath": str(db.db_path),
             "workspace": str(ws),
@@ -773,23 +969,25 @@ def make_handler(
             "workspaceCourses": list_workspace_courses(ws),
             "dbStats": db.get_stats(),
             "links": db.count_links(),
+            "aiKey": ai_key.status(),   # whether there is one, never the key
+            "token": access.token,
         }
-        if include_token:
-            boot["token"] = token
-        else:   # no token asked for, so nothing private: settings can hold an API key
-            del boot["settings"], boot["states"]
-        return boot
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, format, *args):  # noqa: A002
             return
+
+        def end_headers(self) -> None:
+            for name, value in (("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "DENY"),
+                                ("Referrer-Policy", "no-referrer"), ("Cross-Origin-Resource-Policy", "same-origin")):
+                self.send_header(name, value)
+            super().end_headers()
 
         def _send_json(self, code: int, payload: dict) -> None:
             raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))
-            self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(raw)
 
@@ -797,8 +995,8 @@ def make_handler(
             raw = html.encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Security-Policy", page_policy(html))
             self.send_header("Content-Length", str(len(raw)))
-            self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(raw)
 
@@ -807,9 +1005,8 @@ def make_handler(
             return self.headers.get("Host", "").split(":")[0] in ("127.0.0.1", "localhost")
 
         def _check_token(self, query: dict) -> bool:
-            hdr = self.headers.get("X-App-Token", "")
-            qt = (query.get("token") or [""])[0]
-            return bool(token) and (secrets.compare_digest(hdr, token) or secrets.compare_digest(qt, token))
+            given = self.headers.get("X-App-Token") or (query.get("token") or [""])[0]
+            return secrets.compare_digest(given.encode("utf-8", "replace"), access.token.encode())
 
         def _read_body_json(self) -> dict:
             length = int(self.headers.get("Content-Length") or "0")
@@ -825,18 +1022,28 @@ def make_handler(
                 return self.send_error(403)
             parsed = urllib.parse.urlsplit(self.path)
             path = urllib.parse.unquote(parsed.path)
-            if path == "/api/bootstrap":
-                return self._send_json(200, build_boot(include_token=False))
-            if path == "/api/courses":
-                return self._send_json(200, {"ok": True, "workspaceCourses": list_workspace_courses(ws)})
-            if path in ("/", "/index.html"):
-                boot = build_boot(include_token=True)
+            if path.startswith("/open/"):
+                if not access.use(path[len("/open/"):]):
+                    return self.send_error(403)
+                self.send_response(302)
+                self.send_header("Location", f"/{access.page}/")
+                self.send_header("Content-Length", "0")
+                return self.end_headers()
+            if path in ("/api/bootstrap", "/api/courses"):
+                if not self._check_token(urllib.parse.parse_qs(parsed.query)):
+                    return self._send_json(403, {"ok": False, "error": "Invalid session token."})
+                return self._send_json(200, build_boot() if path == "/api/bootstrap" else {"ok": True, "workspaceCourses": list_workspace_courses(ws)})
+            first, slash, rel = path.lstrip("/").partition("/")
+            if not slash or not secrets.compare_digest(first.encode("utf-8", "replace"), access.page.encode()):
+                return self.send_error(404)
+            if rel in ("", "index.html"):
+                boot = build_boot()
                 if static_root is None or not (static_root / "index.html").is_file():
                     return self._send_html(onboarding_html(boot))
                 html = (static_root / "index.html").read_text(encoding="utf-8")
                 inject = (
                     "<script>window.DESKTOP_BOOT = "
-                    + json.dumps(boot, ensure_ascii=False).replace("</", "<\\/")
+                    + script_json(boot)
                     + ";</script>\n"
                 )
                 html = html.replace("<head>", "<head>\n  " + RELOAD_IF_INCOMPLETE, 1)
@@ -848,7 +1055,6 @@ def make_handler(
                 return self._send_html(html)
             if static_root is None:
                 return self.send_error(404)
-            rel = path.lstrip("/")
             candidate = (static_root / rel).resolve()
             root_resolved = static_root.resolve()
             try:
@@ -862,7 +1068,6 @@ def make_handler(
             self.send_response(200)
             self.send_header("Content-Type", ctype or "application/octet-stream")
             self.send_header("Content-Length", str(len(data)))
-            self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(data)
 
@@ -900,7 +1105,7 @@ def make_handler(
                     revs = db.get_revs()
                     settings = db.get_settings()
                     sig = hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
-                    reply = {"ok": True, "revs": revs, "settingsSig": sig, "links": db.count_links(),
+                    reply = {"ok": True, "revs": revs, "settingsSig": sig, "links": db.count_links(), "aiKey": ai_key.status(),
                              "states": {c: db.get_state(c) for c, r in revs.items() if have.get(c) != r}}
                     if body.get("settingsSig") != sig:
                         reply["settings"] = settings
@@ -908,6 +1113,17 @@ def make_handler(
                     if ask:
                         reply["ask"] = ask["code"]
                     return self._send_json(200, reply)
+
+                if path == "/api/ai-key":       # {"key": ...} saves it ("" removes it); without one, the page gets it for a call to the AI
+                    if "key" in body:
+                        ai_key.set(str(body["key"] or ""))
+                        return self._send_json(200, {"ok": True, "aiKey": ai_key.status()})
+                    return self._send_json(200, {"ok": True, "key": ai_key.get()})
+
+                if path == "/api/link-open":
+                    db.open_links()
+                    link_opened.set()
+                    return self._send_json(200, {"ok": True, "seconds": ASK_SECONDS})
 
                 if path == "/api/link-answer":
                     return self._send_json(200, {"ok": db.answer_ask(str(body.get("code") or ""), body.get("allow") is True)})
@@ -923,6 +1139,8 @@ def make_handler(
                 if path == "/api/settings":
                     settings = body.get("settings") if isinstance(body.get("settings"), dict) else None
                     theme = body.get("theme") if body.get("theme") in ("light", "dark") else None
+                    if settings and "apiKey" in settings:       # a page built before 1.9
+                        ai_key.set(str(settings.pop("apiKey") or ""))
                     db.set_settings(settings=settings, theme=theme)
                     return self._send_json(200, {"ok": True})
 
@@ -972,7 +1190,9 @@ def make_handler(
 
 def make_link_handler(ws: Path, db: StudyDB):
     """The part of Study Hub that practice apps opened as files in a browser can reach. Without a key, which only the student
-    can give out by pressing Allow in Study Hub, a page can do nothing here but ask for one."""
+    can give out, a page can do nothing here but ask for one, and only in the minutes after the student pressed "Link a browser
+    copy" in Study Hub. A web site can pass for a page opened as a file, so any other request gets an answer it cannot read:
+    to the page it looks as if Study Hub were closed."""
     hub_id = db.hub_id()
 
     class LinkHandler(http.server.BaseHTTPRequestHandler):
@@ -987,10 +1207,10 @@ def make_link_handler(ws: Path, db: StudyDB):
             local = urllib.parse.urlsplit(origin).hostname in ("127.0.0.1", "localhost") if origin.startswith("http://") else False
             return (local or origin in ("null", "file://")) and self.headers.get("Host", "").split(":")[0] in ("127.0.0.1", "localhost")
 
-        def _reply(self, code: int, payload: dict | None = None) -> None:
+        def _reply(self, code: int, payload: dict | None = None, readable: bool = True) -> None:
             raw = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else b""
             self.send_response(code)
-            if self._allowed():
+            if readable and self._allowed():
                 self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
                 self.send_header("Access-Control-Allow-Headers", "Content-Type")
                 self.send_header("Access-Control-Allow-Methods", "POST")
@@ -1008,6 +1228,7 @@ def make_link_handler(ws: Path, db: StudyDB):
         def do_POST(self) -> None:
             if not self._allowed() or not self.headers.get("Content-Type", "").startswith("application/json"):
                 return self._reply(403, {"ok": False})
+            linked = False
             try:
                 length = int(self.headers.get("Content-Length") or "0")
                 if not 0 < length <= 25 * 1024 * 1024:
@@ -1016,12 +1237,19 @@ def make_link_handler(ws: Path, db: StudyDB):
                 path = urllib.parse.urlsplit(self.path).path
                 if path == "/link/ask":
                     if body.get("id"):
-                        return self._reply(200, {"ok": True, "hub": hub_id, **db.ask_result(str(body["id"]))})
+                        got = db.ask_result(str(body["id"]))
+                        return self._reply(200, {"ok": True, **({"hub": hub_id} if "key" in got else {}), **got}, readable=got["answer"] != "gone")
                     ask = db.ask_link()
-                    return self._reply(200, {"ok": True, "hub": hub_id, "id": ask["id"], "code": ask["code"]})
+                    if ask is None:
+                        return self._reply(403, {"ok": False, "waiting": True} if db.open_ask() else None, readable=bool(db.open_ask()))
+                    return self._reply(200, {"ok": True, "id": ask["id"], "code": ask["code"]})
                 key = str(body.get("key") or "")
                 if not db.link_ok(key):
-                    return self._reply(403, {"ok": False, "hub": hub_id})
+                    # a copy whose link was ended names the hub it knew, and is told so
+                    if secrets.compare_digest(str(body.get("hub") or "").encode("utf-8", "replace"), hub_id.encode()):
+                        return self._reply(403, {"ok": False, "hub": hub_id})
+                    return self._reply(403, readable=False)
+                linked = True
                 if path == "/link/remove":
                     db.remove_links(key)
                     return self._reply(200, {"ok": True})
@@ -1042,7 +1270,7 @@ def make_link_handler(ws: Path, db: StudyDB):
                     return self._reply(200, {"ok": True, "hub": hub_id, "courses": out, "pet": pet})
                 return self._reply(404, {"ok": False})
             except Exception as e:
-                return self._reply(400, {"ok": False, "error": str(e)})
+                return self._reply(400, {"ok": False, "error": str(e)} if linked else None, readable=linked)
 
     return LinkHandler
 
@@ -1057,9 +1285,13 @@ class LinkServer(http.server.ThreadingHTTPServer):
         super().server_bind()
 
 
-def serve_links(ws: Path, db: StudyDB, stop: threading.Event, port: int = LINK_PORT) -> None:
-    """Answer linked browser copies. Only one window can have the port; the others wait to take over when it closes."""
+def serve_links(ws: Path, db: StudyDB, stop: threading.Event, opened: threading.Event, port: int = LINK_PORT) -> None:
+    """Answer linked browser copies. Only one window can have the port; the others wait to take over when it closes.
+    Until the student links a copy for the first time, nothing listens there at all."""
     handler = make_link_handler(ws, db)
+    while not stop.is_set() and not db.links_wanted():
+        opened.wait(5)
+        opened.clear()
     while not stop.is_set():
         try:
             server = LinkServer(("127.0.0.1", port), handler)
@@ -1111,8 +1343,15 @@ class AppServer(http.server.ThreadingHTTPServer):
     request_queue_size = 128
 
 
-def run_headless_check(url: str, token: str, ws: Path, db: StudyDB, out_path: str | None) -> int:
+def run_headless_check(url: str, access: Access, ws: Path, db: StudyDB, out_path: str | None) -> int:
     import urllib.request
+
+    def refused(path: str) -> bool:
+        try:
+            urllib.request.urlopen(url + path, timeout=5)
+            return False
+        except urllib.error.HTTPError as he:
+            return he.code in (403, 404)
 
     res: dict = {"ok": False, "workspace": str(ws), "db_path": str(db.db_path)}
     try:
@@ -1122,13 +1361,17 @@ def run_headless_check(url: str, token: str, ws: Path, db: StudyDB, out_path: st
         res["pywebview_available"] = False
         res["pywebview_error"] = str(e)
 
-    with urllib.request.urlopen(url + "/", timeout=5) as resp:
+    ticket = "/open/" + access.ticket()
+    with urllib.request.urlopen(url + ticket, timeout=5) as resp:
         html = resp.read().decode("utf-8")
         res["index_status"] = resp.status
         res["desktop_boot_injected"] = "window.DESKTOP_BOOT =" in html
         res["reload_guard"] = "incompleteLoads" in html
 
-    with urllib.request.urlopen(url + "/api/bootstrap", timeout=5) as resp:
+    # Another program on this computer: without the page's address or the token it gets nothing, and a ticket works once
+    res["private_ok"] = all(refused(p) for p in (ticket, "/", "/index.html", "/data.js", "/api/bootstrap", "/api/courses", "/api/bootstrap?token=x"))
+
+    with urllib.request.urlopen(url + "/api/bootstrap?token=" + access.token, timeout=5) as resp:
         boot = json.loads(resp.read().decode("utf-8"))
         res["bootstrap_status"] = resp.status
         res["initialCourse"] = boot.get("initialCourse", "")
@@ -1152,14 +1395,26 @@ def run_headless_check(url: str, token: str, ws: Path, db: StudyDB, out_path: st
         _, both = tdb.merge_state("_selftest", {"add": {}, "set": {"cards": {"b": [None, {"last": 2}]}}}, None, 1)
         res["two_windows_ok"] = both is not None and sorted(both.get("cards", {})) == ["a", "b"] and both.get("mcq") == sample["mcq"]
         # A browser copy: nothing without the student's yes, then its changes are added once, also when they are sent twice
+        closed = tdb.ask_link() is None and not tdb.links_wanted()
+        tdb.open_links()
         ask = tdb.ask_link()
+        closed = closed and tdb.ask_link() is None      # one request each time the student opens the linking
         waits = tdb.ask_result(ask["id"])["answer"] == "waiting" and not tdb.link_ok("")
         tdb.answer_ask(ask["code"], True)
         key = tdb.ask_result(ask["id"]).get("key", "")
         more = {"add": {}, "set": {"mcq": {"Q-T1-M01": [{"seen": 1, "correct": 0}, {"seen": 2, "correct": 1}]}}}
         for _ in range(2):
             linked = tdb.link_sync("_selftest", 0, "sync-1", more, False)
-        res["browser_link_ok"] = waits and tdb.link_ok(key) and linked["state"]["mcq"]["Q-T1-M01"]["seen"] == 2
+        res["browser_link_ok"] = closed and waits and tdb.link_ok(key) and linked["state"]["mcq"]["Q-T1-M01"]["seen"] == 2
+        # The AI key an older version saved readable: it still works, and the file no longer holds it
+        plain = "selftest-" + secrets.token_hex(12)
+        tdb.set_settings({"apiKey": plain, "goal": 3})
+        kept = AiKey(tdb, account="selftest-" + secrets.token_hex(4))
+        res["ai_key_kept_by_system"] = kept.status()["kept"]
+        moved = kept.get() == plain and tdb.get_settings().get("goal") == 3
+        res["ai_key_ok"] = moved and not any(plain.encode() in p.read_bytes() for p in Path(td).iterdir())
+        kept.set("")
+        res["ai_key_ok"] = res["ai_key_ok"] and not kept.get()
         tdb.close()
 
     # Verify authenticated POST rejection without token
@@ -1182,6 +1437,8 @@ def run_headless_check(url: str, token: str, ws: Path, db: StudyDB, out_path: st
         and res.get("two_windows_ok")
         and res.get("browser_link_ok")
         and res.get("auth_guard_ok")
+        and res.get("private_ok")
+        and res.get("ai_key_ok")
     )
     text = json.dumps(res, ensure_ascii=False, indent=2)
     if out_path:
@@ -1215,11 +1472,12 @@ def main() -> int:
     ws = resolve_workspace(args.workspace)
     db_path = ws / "_hub" / "study_guides.db"
     db = StudyDB(db_path)
-    token = secrets.token_urlsafe(24)
+    ai_key = AiKey(db)
+    access = Access()
     static_root = pick_static_root(ws, args.course)
     window_ref: dict = {"window": None}
 
-    handler = make_handler(ws, db, static_root, args.course, token, window_ref)
+    handler = make_handler(ws, db, static_root, args.course, access, window_ref, ai_key)
     server = AppServer(("127.0.0.1", 0), handler)
     port = server.server_address[1]
     url = f"http://127.0.0.1:{port}"
@@ -1229,8 +1487,8 @@ def main() -> int:
 
     try:
         if args.headless_check:
-            return run_headless_check(url, token, ws, db, args.check_out)
-        threading.Thread(target=serve_links, args=(ws, db, stop_links), daemon=True).start()
+            return run_headless_check(url, access, ws, db, args.check_out)
+        threading.Thread(target=serve_links, args=(ws, db, stop_links, window_ref["link_opened"]), daemon=True).start()
 
         title = f"{args.course} · Practice App" if args.course else "Study Hub · Practice App"
         icon_path = find_icon_path(ws)
@@ -1240,7 +1498,7 @@ def main() -> int:
 
             win = webview.create_window(
                 title,
-                url + "/",
+                f"{url}/{access.page}/",
                 width=1360,
                 height=900,
                 min_size=(960, 640),
@@ -1262,7 +1520,7 @@ def main() -> int:
             browser = find_fallback_browser()
             if not browser:
                 import webbrowser
-                webbrowser.open(url + "/")
+                webbrowser.open(f"{url}/open/{access.ticket()}")
                 try:
                     threading.Event().wait()
                 except KeyboardInterrupt:
@@ -1272,7 +1530,7 @@ def main() -> int:
             profile.mkdir(parents=True, exist_ok=True)
             cmd = [
                 browser,
-                f"--app={url}/",
+                f"--app={url}/open/{access.ticket()}",
                 f"--user-data-dir={profile}",
                 "--window-size=1360,900",
                 "--no-first-run",
@@ -1285,6 +1543,7 @@ def main() -> int:
             return 0
     finally:
         stop_links.set()
+        window_ref["link_opened"].set()
         server.shutdown()
         server.server_close()
         db.close()

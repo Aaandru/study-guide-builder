@@ -1,5 +1,23 @@
 # Changes
 
+## 1.9: security fixes
+After updating, run `python _system/tools/guide.py desktop-build`, then export each course again so its app and PDF get the fixes.
+- **Linking a browser copy starts in Study Hub.** A page can ask only in the 3 minutes after you press "Link a browser copy" in
+  Settings, once each time. Before, a web site could make Study Hub show requests. Existing links go on working. If you have
+  never linked a copy, Study Hub no longer listens for them at all.
+- **Other programs on the computer** can no longer open Study Hub's page or read its data without the window's own secret address.
+- **`guide.py serve`** gives out only the built apps, never your course files, the database or a list of files.
+- **Course texts and AI answers are cleaned** before the app, the PDF or the check shows them: scripts, unsafe links, drawings in
+  raw HTML and styles are taken out, and a picture from the internet becomes a link. The app and the one-file version also carry
+  a rule for the browser that lets only their own scripts run.
+- **The AI key** is encrypted by the system in the desktop app, and one saved by an older version is moved there. Browser copies
+  forget it with the tab unless you ask them to keep it.
+- **Formulas of the drills** are worked out by the kit's own calculator, in Python and in the app, and never run as code. The app now
+  rounds the way `validate` does.
+- **Video links** that lead into your computer or home network are refused, also when a public page points there. The parts that
+  read videos have tested versions, except yt-dlp, which has to follow the video sites.
+- A course named "." no longer stands for the whole `Courses` folder, and a line break in a course's name can't add to its Linux launcher.
+
 ## 1.8: the kit learns from videos
 - Put a recording in the course folder, or give the agent a video link (YouTube, a playlist and most public video sites;
   `guide.py add-video`, or a text file with "video" in its name in the course folder). `extract` turns it into text with times and a picture of

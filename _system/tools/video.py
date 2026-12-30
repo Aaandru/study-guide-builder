@@ -9,16 +9,20 @@ environment, _system/_video/env, so nothing outside the kit's folder changes.
 Settings (environment variables): STUDY_WHISPER_MODEL (tiny, base, small, medium, large-v3-turbo), STUDY_WHISPER_DEVICE
 (cpu or cuda).
 """
+import functools
 import hashlib
 import html
+import ipaddress
 import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
 import unicodedata
+import urllib.parse
 from pathlib import Path
 
 VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".wmv"}
@@ -39,6 +43,9 @@ SECTION_MIN, SECTION_MAX = 60, 180      # seconds covered by one "## 12:30-15:10
 BUDGET_SHARE = 0.4           # speech repeats itself: it counts this much when the page budget is suggested
 PIP = {"faster_whisper": "faster-whisper", "av": "faster-whisper", "numpy": "faster-whisper", "PIL": "pillow",
        "yt_dlp": '"yt-dlp[default,deno]"'}
+# Tested versions, installed only as finished packages, so that no package runs a program of its own while it installs.
+# yt-dlp has no fixed version: video sites change so often that one from a few months ago stops working.
+PACKAGES = "faster-whisper==1.2.1 pillow>=12,<14 pypdf==7.4.2 yt-dlp[default,deno]"
 URL = re.compile(r"https?://[^\s<>\"']+", re.I)
 
 
@@ -58,13 +65,13 @@ def private_python() -> Path:
     """The Python of the private environment that reads videos, installed on first use. Needs the internet that once."""
     home = Path(__file__).resolve().parents[1] / "_video" / "env"
     py = home / ("Scripts/python.exe" if sys.platform.startswith("win") else "bin/python")
-    done, want = home / "ready.txt", f"{sys.version_info[0]}.{sys.version_info[1]} faster-whisper pillow pypdf yt-dlp[default,deno]"
+    done, want = home / "ready.txt", f"{sys.version_info[0]}.{sys.version_info[1]} {PACKAGES}"
     ready = py.is_file() and done.is_file() and done.read_text(encoding="utf-8") == want
     if ready and time.time() - done.stat().st_mtime < 30 * 86400:
         return py
 
     def pip(*what):
-        return [str(py), "-m", "pip", "install", "--disable-pip-version-check", "--quiet", *what]
+        return [str(py), "-m", "pip", "install", "--disable-pip-version-check", "--quiet", "--only-binary", ":all:", *what]
 
     if ready:       # video sites change often: an old yt-dlp stops working
         say("Updating the part that opens video links...")
@@ -116,6 +123,42 @@ def load_state(path: Path) -> dict:
 
 # ---------- links ----------
 
+class BadLink(ValueError):
+    """A link that does not lead to a public web site."""
+
+
+@functools.lru_cache(maxsize=512)
+def _addresses(host: str) -> tuple:
+    try:        # an address in another spelling, such as 2130706433 or 0x7f.1
+        return (socket.inet_ntoa(socket.inet_aton(host)),)
+    except (OSError, UnicodeError):
+        pass
+    try:
+        return tuple({a[4][0].split("%")[0] for a in socket.getaddrinfo(host, None)})
+    except (OSError, UnicodeError):
+        return ()       # no internet, or no such name: opening the link says so
+
+
+def check_link(url: str) -> None:
+    """Refuse a link that is not http(s), holds a password, or leads into this computer or the home network. A course from
+    someone else can hold any link, and only a public site has a reason to be read."""
+    try:
+        u = urllib.parse.urlsplit(url)
+        host = u.hostname
+    except ValueError:
+        host = None
+    if not host or u.scheme.lower() not in ("http", "https"):
+        raise BadLink("only links that start with http:// or https:// are opened")
+    if u.username is not None or u.password is not None:
+        raise BadLink("the link holds a user name or password")
+    for a in _addresses(host):
+        ip = ipaddress.ip_address(a)
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        # 198.18.0.0/15 is not public either, but some VPN programs answer every name with it
+        if not ip.is_global and not (ip.version == 4 and ip in ipaddress.ip_network("198.18.0.0/15")):
+            raise BadLink("the link leads into this computer or the local network, not to a public site")
+
+
 VIDEO_SITE = re.compile(r"https?://(?:[\w-]+\.)*(?:youtube(?:-nocookie)?\.com|youtu\.be|vimeo\.com|dailymotion\.com)/", re.I)
 
 
@@ -160,6 +203,11 @@ def add_link(course_dir: Path, words) -> int:
     if not m:
         print('Give a link that starts with http:// or https://, for example: guide.py add-video "Courses/Finance" https://youtu.be/... "Lecture 3"')
         return 1
+    try:
+        check_link(words[0])
+    except BadLink as e:
+        print(f"Not added: {e}.")
+        return 1
     if any(url == words[0] for url, _ in read_links(course_dir)):
         print("This link is already in the course.")
         return 0
@@ -196,7 +244,16 @@ def ydl(**opts):
     for name in ("node", "bun"):
         if shutil.which(name):
             runtimes[name] = {}
-    return yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "noprogress": True, "noplaylist": True, "logger": _Quiet(),
+
+    class PublicOnly(yt_dlp.YoutubeDL):
+        """Every page, playlist and piece of a video goes through here, also those a page points to."""
+        def urlopen(self, req):
+            check_link(req if isinstance(req, str) else getattr(req, "full_url", None) or req.url)
+            answer = super().urlopen(req)
+            check_link(getattr(answer, "url", None) or answer.geturl())     # where it was sent on to
+            return answer
+
+    return PublicOnly({"quiet": True, "no_warnings": True, "noprogress": True, "noplaylist": True, "logger": _Quiet(),
                              "js_runtimes": runtimes, "retries": 5, "socket_timeout": 30, **opts})
 
 
