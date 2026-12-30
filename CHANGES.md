@@ -1,5 +1,20 @@
 # Changes
 
+## 2.0: every step explained, and no page limit
+After updating, run `python _system/tools/guide.py desktop-build`, then export each course again. Guides you already have keep
+their text: the new export shows their formulas in colour, and only new or rewritten chapters get the longer solutions.
+- **The PDF has no page limit any more.** Every exercise is explained, so a full semester often takes 200-400 pages. For a shorter
+  guide, set `page_limit` in the course's `plan.json`.
+- **Every step is explained.** Exercises, examples, hidden answers, tests and exam solutions say what each step does and why, then
+  show the formula, the same formula with the numbers, and the result. The rules are in `_system/worked-steps.md`.
+- **Formulas instead of codes.** The PDF and the app no longer print codes such as F-C04-01. The formula itself is shown in a
+  coloured box, each letter in its own colour with its meaning, and it comes back in every exercise that uses it.
+- **Fixed colours** for given, find, method, steps, answer, check, why and mistakes, in the PDF and in the app.
+- **The app explains every answer** in steps, right or wrong. When a drill draws new numbers, the steps use those numbers. "Remind me
+  of the formula" shows the formula before you answer.
+- `validate` works out the printed calculations again and lists the ones to look at. It never runs them as code.
+- The sample course is rewritten in the new style.
+
 ## 1.9: security fixes
 After updating, run `python _system/tools/guide.py desktop-build`, then export each course again so its app and PDF get the fixes.
 - **Linking a browser copy starts in Study Hub.** A page can ask only in the 3 minutes after you press "Link a browser copy" in

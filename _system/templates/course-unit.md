@@ -6,8 +6,7 @@
   source has nothing for them. Text in <angle brackets> is instruction: replace it.
 - Headings are in English as shown; for a guide in another language write
   "<guide language> · English".
-- Every exercise in the lecture is re-solved in full, or (budget tight) one of each
-  type in full plus a "Solved like" table (see the seminar template).
+- Every exercise in the lecture is re-solved in full, step by step (`_system/worked-steps.md`).
 - New formulas go in `formulas/<ID>.json` before their ID is used in the text.
 - For every new formula also write a simple breakdown and an analogy in `analogies/<ID>.json`
   (`_system/analogy-guide.md`). Only the PDF shows them; don't paste them into the chapter.
@@ -16,10 +15,11 @@
 
 ## Done when
 - Source line names file and slide range (a Word file: its heading or exercise number; a video: its times); nothing uncited or unlabelled `[Supplement]`.
-- Each worked example has Given/Find/Method/Steps/Answer/Check, numbers recomputed in code.
+- Each worked example has Given/Find/Method/titled steps/Answer/Check, numbers recomputed in code.
 - Pre-questions, a self-explanation prompt per worked example, and a "why" question in
   the self-check are present. Exercises to try differ from the solved ones.
-- `guide.py validate` 0 errors; `guide.py pages` within +15% of budget.
+- `guide.py validate` 0 errors and every `calculation to look at` warning checked. Far over budget is fine when
+  it is explanation, not repetition.
 
 ---
 
@@ -40,8 +40,8 @@ better when it comes (pretesting effect).>
 
 ## Theory
 <Only what is needed to understand and solve problems, in the lecture's order. Under
-each sub-heading: definition → intuition (why it works) → when it is used → formula IDs.
-Short paragraphs; tables for comparisons; one concrete example per abstract idea. Cite
+each sub-heading: definition → what it means in plain words → why it works → a small example with
+numbers → when it is used → the formula. Explain every "so" and every arrow. Short paragraphs; tables for comparisons. Cite
 inline (slide 14). Outside material is [Supplement].>
 
 ### <Concept 1>
@@ -63,17 +63,30 @@ inline (slide 14). Outside material is [Supplement].>
 example labelled [Supplement].>
 
 ### Example 1 (slide 11)
-**Given:** I₀ = 1,000; CF₁₋₃ = 400; k = 8%
-**Find:** NPV; accept or reject?
-**Method:** F-C03-01 (discount every cash flow, then add them up)
+**Given:**
+- $I_0 = 1000$ EUR: paid today
+- $CF = 400$ EUR at the end of years 1, 2 and 3
+- $k = 8\%$ a year: the cost of capital
 
-**Steps:**
-$$NPV = -1000 + \frac{400}{1.08} + \frac{400}{1.08^2} + \frac{400}{1.08^3} = -1000 + 370.37 + 342.94 + 317.53 = 30.84$$
+**Find:** the NPV, and whether to accept.
 
-**Answer:** NPV = 30.84 > 0, so accept.
+**Method:** Money comes in at different dates, so the amounts can't be added as they are. Bring each one to today's
+value, add them and subtract the price. Uses F-C03-01.
+
+**Step 1 · Turn each cash flow into today's money.** A euro received later is worth less, so divide by $1+k$ once for
+every year of waiting.
+$$PV_t = \frac{CF_t}{(1+k)^t}$$
+$$PV_1 = \frac{400}{1.08} = 370.37 \qquad PV_2 = \frac{400}{1.08^2} = \frac{400}{1.1664} = 342.94 \qquad PV_3 = \frac{400}{1.08^3} = \frac{400}{1.2597} = 317.53$$
+
+**Step 2 · Add them and subtract the investment.** The 1,000 is paid today, so it is not discounted.
+$$NPV = -I_0 + PV_1 + PV_2 + PV_3$$
+$$NPV = -1000 + 370.37 + 342.94 + 317.53 = 30.84 \text{ EUR}$$
+
+**Answer:** **NPV = 30.84 EUR, so accept.** The project pays back its cost, earns 8% a year and leaves 30.84 EUR extra in today's money.
+
 **Check:** annuity route, 400 × [1 − 1.08⁻³]/0.08 − 1,000 = 30.84 ✓
 > [!question]- Explain it to yourself: why is the 1,000 not discounted?
-> <one-line answer. Pick the step students most often do mechanically.>
+> <2-4 sentences with the reason. Pick the step students most often do mechanically.>
 
 > [!warning] Common mistake
 > <the typical error here>
@@ -88,7 +101,9 @@ make the last one need an earlier chapter's method too, without saying which
 > <one line>
 
 > [!success]- Answer
-> <final numbers + one line of method>
+> **Step 1 · <what>.** <why, formula → numbers → result>
+>
+> **Answer:** **<result>**
 
 ## Feynman prompts
 <2-4 one-line questions in a confused student's voice. The full items live in the app.>

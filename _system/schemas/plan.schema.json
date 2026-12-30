@@ -7,7 +7,8 @@
     "course": {"type": "string", "description": "Exact course folder name"},
     "language": {"type": "string", "description": "Output language code, e.g. en or fr"},
     "approved": {"type": "boolean", "description": "Set true only after the student approves the plan"},
-    "page_budget": {"type": "number", "maximum": 95, "description": "Total estimated pages; keep at or below 95"},
+    "page_budget": {"type": "number", "description": "Total estimated pages"},
+    "page_limit": {"type": "number", "description": "Optional: only when the student asks for a shorter PDF"},
     "words_per_page": {"type": "number", "default": 450},
     "exam_format": {
       "type": ["object", "null"],

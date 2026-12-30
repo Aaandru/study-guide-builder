@@ -67,10 +67,9 @@ add anything missing to the right `formulas/<ID>.json` (and its analogy to `anal
 1. `python _system/tools/guide.py finish "Courses/<Course>" <ID>` (runs scoped `validate`,
    `coverage`, `pages`, sets `<ID>` to `done`, and commits in one call). It refuses a missing or
    empty chapter, validation errors and a page overrun above 15%. Fix them (cut repetition,
-   never solved steps), also any important uncited pages in `_text/`, and run it again. Only
-   when nothing is left to cut, accept the length with `finish … <ID> --over` and say so.
+   never a solved step or an explanation), also any important uncited pages in `_text/`, and run it again. When the
+   extra length is explanation, accept it with `finish … <ID> --over` and say so.
 2. Check the template's "Done when" list and fix what fails.
-3. All items done → `guide.py export "Courses/<Course>"` (PDF + app; over 100 pages →
-   shorten the longest units, export again).
+3. All items done → `guide.py export "Courses/<Course>"` (PDF + app).
 4. Report in ≤5 lines: what you wrote, pages vs budget, app items, `Check` flags, next
    item. Then STOP unless the student asked for more.

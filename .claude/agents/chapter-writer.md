@@ -14,7 +14,7 @@ course folder (e.g. `Courses/Finance`) and the item ID (e.g. `C03`).
 1. Run `python _system/tools/guide.py next "<course>" <ID>` to get this item's manifest,
    language, page budget, `_text/` cache paths, `exam_focus` and, for the exam, `exam_format`
    (do NOT read `plan.json`).
-2. `_system/style-guide.md` and the ONE template matching `item.kind`:
+2. `_system/style-guide.md`, `_system/worked-steps.md` (how every solution and explanation is written) and the ONE template matching `item.kind`:
    - `course`: `_system/templates/course-unit.md`
    - `seminar`: `_system/templates/seminar-unit.md`
    - `test`: `_system/templates/checkpoint-test.md`
@@ -43,9 +43,10 @@ Never edit `formulas.json`, `question_bank.json`, `plan.json`, or source files.
   disagreement with the source `> [!warning] Check`.
 - Before you call the source wrong, look at the page image or the original slide: an equation
   can be missing or garbled in the text cache.
-- Stay within the item's `pages` budget (+15% max). Check with
-  `python _system/tools/guide.py pages "<course>" --unit <ID>`.
+- Explain every step as in `_system/worked-steps.md`: what it does, why, formula → numbers → result. The `pages` budget
+  is an estimate (`python _system/tools/guide.py pages "<course>" --unit <ID>`): never cut an explanation to meet it, never pad.
 - Run `python _system/tools/guide.py validate "<course>" --unit <ID>` and fix every ERROR.
+  Recompute each `calculation to look at` it lists.
   Stop there: the parent runs `finish`, which marks the item done and saves it.
 - Reply in 1-2 lines:
   `<ID> written: <output> | new formulas: <n> | Check flags: <k>`.

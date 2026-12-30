@@ -13,7 +13,7 @@
     "10.2%"
    ],
    "correct": 0,
-   "explanation": "$0.6 \\cdot 12\\% + 0.4 \\cdot 6\\% \\cdot 0.75 = 9\\%$. 9.6% forgets the tax shield.",
+   "explanation": "**Method:** two sources of money have two prices, so take their average, weighted by market value, with debt after tax.\n\n**Step 1 · Find the weights.** The company is worth $600 + 400 = 1000$, so equity counts for 0.6 and debt for 0.4.\n\n**Step 2 · Take the tax off the cost of debt.** A quarter of the interest comes back: $6\\% \\times (1 - 0.25) = 4.5\\%$.\n\n**Step 3 · Multiply and add.**\n\n$$WACC = 0.6 \\times 12\\% + 0.4 \\times 4.5\\% = 7.2\\% + 1.8\\% = 9\\%$$\n\n**Answer:** 9.0%.\n\n**Why the others are wrong:**\n- \"9.6%\" forgets that interest lowers the tax bill: $7.2\\% + 0.4 \\times 6\\% = 9.6\\%$.\n- \"8.4%\" swaps the two weights before tax: $0.4 \\times 12\\% + 0.6 \\times 6\\% = 8.4\\%$.\n- \"10.2%\" subtracts the tax from the wrong part: $12\\% - 1.8\\% = 10.2\\%$.",
    "difficulty": 2,
    "source": "sample"
   },
@@ -29,7 +29,7 @@
     "Historical cost"
    ],
    "correct": 0,
-   "explanation": "Investors price their capital at what it is worth now, so market values are used.",
+   "explanation": "**Why:** the weights must show what each investor's capital is worth today, because that is the amount on which they ask for a return. Only market values show that.\n\n**Why the others are wrong:**\n- \"Book values\" and \"Historical cost\" show what was paid in the past, not what the capital is worth now.\n- \"Equal weights\" would treat a small loan as if it mattered as much as all the equity.",
    "difficulty": 1,
    "source": "sample"
   },
@@ -50,6 +50,10 @@
     "tolerance": 0.01,
     "expr": "rf + beta*mrp"
    },
+   "steps": [
+    "**Find the pay for risk.** Beta says how strongly the share moves with the market, so multiply the market premium by it.\n\n$$\\beta (r_m - r_f) = {{beta}} \\times {{mrp}} = {{beta*mrp|2}}$$",
+    "**Add the risk-free rate.** Shareholders want it even without any risk.\n\n$$r_e = {{rf}} + {{beta*mrp|2}} = {{rf + beta*mrp|2}}$$"
+   ],
    "difficulty": 1,
    "source": "sample"
   },
@@ -72,6 +76,11 @@
     "tolerance": 0.01,
     "expr": "e/(e+d)*re + d/(e+d)*rd*(1-t)"
    },
+   "steps": [
+    "**Find the weight of each source.** Divide each one by the total value of the company, ${{e}} + {{d}} = {{e+d}}$.\n\n$$\\frac{E}{V} = \\frac{ {{e}} }{ {{e+d}} } = {{e/(e+d)|4}} \\qquad \\frac{D}{V} = \\frac{ {{d}} }{ {{e+d}} } = {{d/(e+d)|4}}$$",
+    "**Find the cost of debt after tax.** Part of the interest comes back as lower tax.\n\n$$r_d (1 - T) = {{rd}} \\times (1 - {{t}}) = {{rd*(1-t)|4}}$$",
+    "**Multiply each cost by its weight and add.**\n\n$$WACC = {{e/(e+d)|4}} \\times {{re}} + {{d/(e+d)|4}} \\times {{rd*(1-t)|4}} = {{e/(e+d)*re + d/(e+d)*rd*(1-t)|2}}$$"
+   ],
    "difficulty": 1,
    "source": "sample"
   },

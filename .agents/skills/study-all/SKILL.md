@@ -34,9 +34,7 @@ Same output and quality as repeating `/study-next`, without stopping between ite
      each template ONCE, then run `study-next` for every item using `guide.py next`,
      `set-status`, and `finish`. Compact or summarise the context every 3-4 items.
 3. When all items are done: `guide.py export "Courses/<Course>"` (validate, cheatsheet,
-   PDF, app, `usage.md`). A guide a little over 100 pages is printed at
-   95-85% text size by itself. Still over → shorten the longest units first (repeated
-   theory, never solved steps), export again.
+   PDF, app, `usage.md`). There is no page limit unless `plan.json` has a `page_limit`.
 4. Follow `.agents/skills/study-check/SKILL.md` (it uses the `guide-auditor` subagent) and
    fix every ERROR row.
 
@@ -52,5 +50,4 @@ One table: course | chapters | PDF pages | app items (mcq, recall, feynman, form
 
 ## Tip for the student
 For long runs give an explicit finish line, e.g. *"Run study-all for Finance. Keep going
-until guide.py status shows every item done and guide.py export finishes with 0 errors
-and a PDF under 100 pages."* (Antigravity: start it with `/goal`.)
+until guide.py status shows every item done and guide.py export finishes with 0 errors."* (Antigravity: start it with `/goal`.)

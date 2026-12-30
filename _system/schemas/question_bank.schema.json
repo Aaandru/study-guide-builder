@@ -34,6 +34,7 @@
           "formula_id": {"type": "string", "description": "formula_drill: must exist in formulas.json"},
           "drill_type": {"enum": ["state", "variables", "when_to_use", "intuition", "derive", "apply"], "description": "formula_drill"},
           "expected_answer": {"type": "string", "description": "formula_drill: model answer (Markdown, $math$)"},
+          "steps": {"type": "array", "items": {"type": "string"}, "description": "formula_drill with drill_type 'apply': explained steps with {{placeholders}} (_system/worked-steps.md)"},
           "numeric": {
             "type": "object",
             "description": "formula_drill with drill_type 'apply': the app checks the typed number",

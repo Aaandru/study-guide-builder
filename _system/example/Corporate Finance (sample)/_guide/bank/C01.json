@@ -37,7 +37,7 @@
     "Nothing at all"
    ],
    "correct": 0,
-   "explanation": "NPV falls as the rate rises. If NPV is already negative at 8%, it reaches zero at a **lower** rate, so IRR < 8%. \"IRR > 8%\" would need a positive NPV at 8%.",
+   "explanation": "**Method:** use how NPV moves with the rate.\n\n**Step 1 · Remember the direction.** A higher rate shrinks every future cash flow, so NPV falls as the rate rises.\n\n**Step 2 · Place the zero.** At 8% the NPV is already negative ($-15$). To bring it back up to zero, the rate must go down.\n\n**Answer:** IRR < 8%.\n\n**Why the others are wrong:**\n- \"IRR > 8%\" would need a positive NPV at 8%.\n- \"IRR = 8%\" would need an NPV of exactly zero.\n- \"Nothing at all\" forgets that the sign of the NPV shows on which side of the IRR you are.",
    "difficulty": 1,
    "source": "sample"
   },
@@ -53,7 +53,7 @@
     "The IRR is positive"
    ],
    "correct": 0,
-   "explanation": "After paying for the capital at $k$, a surplus is left. The other options ignore the cost of capital.",
+   "explanation": "**Why:** NPV is what is left after the project has paid back its cost and the return investors ask for, all in today's money. If something is left, the owners are richer than without the project.\n\n**Why the others are wrong:**\n- \"The project earns back its investment\" is true, but it is also true for projects with a negative NPV. It ignores the cost of capital.\n- \"The cash flows add up to more than the investment\" adds euros from different years as if they were worth the same.\n- \"The IRR is positive\" says too little: the IRR has to be above the cost of capital, not above zero.",
    "difficulty": 1,
    "source": "sample"
   },
@@ -74,6 +74,11 @@
     "tolerance": 0.01,
     "expr": "-i0 + cf/(1+k) + cf/(1+k)**2 + cf/(1+k)**3"
    },
+   "steps": [
+    "**Turn each cash flow into today's money.** Divide by $1+k$ once for every year of waiting.\n\n$$\\frac{CF}{1+k} = \\frac{ {{cf}} }{ {{1+k}} } = {{cf/(1+k)|2}}$$\n\n$$\\frac{CF}{(1+k)^2} = {{cf/(1+k)**2|2}} \\qquad \\frac{CF}{(1+k)^3} = {{cf/(1+k)**3|2}}$$",
+    "**Add them up.** They are all in today's money now, so they can be added.\n\n$${{cf/(1+k)|2}} + {{cf/(1+k)**2|2}} + {{cf/(1+k)**3|2}} = {{cf/(1+k) + cf/(1+k)**2 + cf/(1+k)**3|2}}$$",
+    "**Subtract the investment.** It is paid today, so it is not discounted.\n\n$$NPV = -{{i0}} + {{cf/(1+k) + cf/(1+k)**2 + cf/(1+k)**3|2}} = {{-i0 + cf/(1+k) + cf/(1+k)**2 + cf/(1+k)**3|2}}$$"
+   ],
    "difficulty": 1,
    "source": "sample"
   },
@@ -93,6 +98,11 @@
     "tolerance": 0.01,
     "expr": "(cf/i0 - 1)*100"
    },
+   "steps": [
+    "**Write the condition for the IRR.** It is the rate at which the money you receive is worth exactly what you paid.\n\n$$-{{i0}} + \\frac{ {{cf}} }{1+IRR} = 0$$",
+    "**Solve for the rate.** With one single cash flow you can isolate it: divide what you receive by what you paid, and take away 1.\n\n$$IRR = \\frac{ {{cf}} }{ {{i0}} } - 1 = {{cf/i0 - 1|4}}$$",
+    "**Write it in percent.** Multiply by 100.\n\n$$IRR = {{(cf/i0 - 1)*100|2}}\\%$$"
+   ],
    "difficulty": 1,
    "source": "sample"
   },
@@ -114,6 +124,11 @@
     "tolerance": 0.01,
     "expr": "k1 + (k2 - k1)*npv1/(npv1 - npv2)"
    },
+   "steps": [
+    "**See how far the NPV falls between the two rates.** Subtracting a negative number adds it.\n\n$$NPV_1 - NPV_2 = {{npv1}} - {{npv2}} = {{npv1 - npv2|2}}$$",
+    "**Find which part of that fall brings it to zero.** It starts at ${{npv1}}$, so it has to lose exactly that much.\n\n$$\\frac{NPV_1}{NPV_1 - NPV_2} = \\frac{ {{npv1}} }{ {{npv1 - npv2|2}} } = {{npv1/(npv1 - npv2)|4}}$$",
+    "**Walk that part of the way from the first rate to the second.**\n\n$$IRR \\approx {{k1}} + ({{k2}} - {{k1}}) \\times {{npv1/(npv1 - npv2)|4}} = {{k1 + (k2 - k1)*npv1/(npv1 - npv2)|2}}$$"
+   ],
    "difficulty": 1,
    "source": "sample"
   },

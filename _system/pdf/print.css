@@ -57,3 +57,27 @@ pre code { background: none; padding: 0; }
 
 body.mode-review h1 { font-size: 20pt; margin: 0 0 3mm; }
 body.mode-review h2 { break-before: auto; margin-top: 6mm; }
+
+/* Colour coding: the same six colours in the PDF and in the app */
+.part { border-left: 3.5px solid var(--c, #7b8aa0); background: var(--b, #f5f7fa); padding: 1.6mm 3.2mm; margin: 0 0 2mm; border-radius: 0 3px 3px 0; }
+.part > :last-child { margin-bottom: 0; }
+.part-given { --c: #2563eb; --b: #eff5ff; }
+.part-find { --c: #7e22ce; --b: #f8f1fe; }
+.part-method { --c: #0f766e; --b: #edf9f7; }
+.part-step { --c: #c2410c; --b: #fff8f2; }
+.part-answer { --c: #15803d; --b: #ecfaf0; }
+.part-check { --c: #64748b; --b: #f4f6f8; }
+.part-why { --c: #0369a1; --b: #eef8fd; }
+.part-wrong { --c: #b91c1c; --b: #fef3f2; }
+.part-statement { --c: #12263f; --b: #ffffff; }
+.part-given, .part-find, .part-method, .part-answer, .part-check, .part-step:not(:has(table)) { break-inside: avoid; }
+.part-step > p:first-child { break-after: avoid; }
+.lab { color: var(--l, #12263f); }
+.lab-given { --l: #1d4ed8; } .lab-find { --l: #7e22ce; } .lab-method { --l: #0f766e; } .lab-step { --l: #b03a08; }
+.lab-answer { --l: #15803d; } .lab-check { --l: #475569; } .lab-why { --l: #0369a1; } .lab-wrong { --l: #b91c1c; }
+.callout-formula { border: 1px solid #99d5cd; border-left: 4px solid #0f766e; background: #f3fbfa; }
+.callout-formula > .callout-title { color: #0f766e; }
+.callout-formula .math-display { margin: 1.5mm 0 2mm; font-size: 1.08em; }
+.callout-formula ul { list-style: none; padding: 0; margin: 0 0 1mm; font-size: 9.6pt; columns: 2; column-gap: 6mm; }
+.callout-formula li { break-inside: avoid; margin-bottom: 0.5mm; }
+.callout-question { border-color: #0369a1; background: #eef8fd; }

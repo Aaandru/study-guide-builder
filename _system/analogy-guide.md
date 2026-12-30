@@ -1,7 +1,7 @@
 # Formulas in simple words (PDF only)
 
 Every formula gets a simple breakdown and an analogy. `guide.py` prints them in the study guide
-PDF, right after the formulas of the chapter that introduces them. They are **not** for the
+PDF, under each formula's coloured box in the chapter that introduces it. They are **not** for the
 practice app: never copy them into `formulas/`, `bank/` or `memory`, and never paste them into
 the chapter's Markdown (the PDF would show them twice).
 

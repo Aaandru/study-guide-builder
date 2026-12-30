@@ -816,9 +816,9 @@
     return "You are a Socratic tutor for the university course '" + courseObj.course + "'. Reply in " + langName(courseObj) +
       " in at most 55 words. NEVER give the final numeric answer or perform the full arithmetic. " +
       "Give ONE concise guiding hint or question for only the student's very next step. Use $...$ for math.\n" +
-      "Hidden reference (never reveal directly):\nFormula " + (fObj ? fObj.id + " (" + fObj.name + "): $" + fObj.latex + "$" : "(none)") + "\n" +
+      "Hidden reference (never reveal directly):\nFormula " + (fObj ? fObj.name + ": $" + fObj.latex + "$" : "(none)") + "\n" +
       "Prompt: " + promptText + "\nActive numbers: " + JSON.stringify(activeInputs || {}) +
-      (qObj.expected_answer ? "\nReference method: " + qObj.expected_answer : "");
+      (qObj.steps || qObj.expected_answer ? "\nReference method: " + (qObj.steps ? drillSteps(qObj, activeInputs || {}) : qObj.expected_answer) : "");
   }
 
   // ---------- varied numeric drills ----------
@@ -1010,7 +1010,7 @@
       cards.push({
         id: "fc:" + f.id, unit: f.unit, formulaId: f.id,
         front: "**" + f.name + "**\n\n" + (f.when_to_use || "") + "\n\n*Write the formula and name every symbol.*",
-        back: "$$" + f.latex + "$$\n\n" + (f.variables || []).map(function (v) { return "- $" + v.symbol + "$: " + v.meaning + (v.unit ? " (" + v.unit + ")" : ""); }).join("\n"),
+        back: "$$" + (f.show || f).latex + "$$\n\n" + ((f.show || f).variables || []).map(function (v) { return "- $" + (v.show || v.symbol) + "$: " + v.meaning + (v.unit ? " (" + v.unit + ")" : ""); }).join("\n"),
         source: f.source
       });
     });
@@ -1307,9 +1307,50 @@
   function kpiCard(label, value, sub) {
     return '<article class="kpi-card"><span class="kpi-label">' + esc(label) + '</span><strong class="kpi-value">' + value + '</strong><span class="kpi-sub">' + esc(sub) + "</span></article>";
   }
+  // A formula in colour: each letter has the colour of its explanation below.
+  function formulaCard(id) {
+    var f = formula(id), v = f && (f.show || { latex: f.latex, variables: f.variables });
+    if (!f) return "";
+    return '<div class="callout callout-formula"><div class="callout-title">Formula · ' + mdi(f.name) + '</div><div class="callout-body"><div class="math-display">' + tex(v.latex, true) + "</div><ul>" +
+      (v.variables || []).map(function (x) { return "<li>" + tex(x.show || x.symbol, false) + ": " + mdi(x.meaning) + (x.unit && !/^[-—]$/.test(x.unit) ? " (" + mdi(x.unit) + ")" : "") + "</li>"; }).join("") + "</ul></div></div>";
+  }
+  function formulaCards(q) {
+    var ids = [].concat(q.formula_ids || [], q.formula_id || []);
+    return ids.filter(function (x, i) { return ids.indexOf(x) === i; }).map(formulaCard).join("");
+  }
+  function formulaHint(q) {
+    var cards = formulaCards(q);
+    return cards ? '<details class="aid formula-hint"><summary>Remind me of the formula</summary><div>' + cards + "</div></details>" : "";
+  }
+  // Worked steps: {{expr}}, {{expr|2}}, {{expr|%}} and {{expr|%2}} become numbers for the values on screen.
+  function fillStep(text, values) {
+    return text.replace(/\{\{([^{}|]+)(?:\|(%?)(\d*))?\}\}/g, function (all, expr, p, dec, at) {
+      var v;
+      try { v = evalExpr(expr, values) * (p ? 100 : 1); } catch (e) { return "?"; }
+      if (Math.abs(v) < 1e-12) v = 0;
+      var s = dec ? v.toLocaleString("en-US", { minimumFractionDigits: +dec, maximumFractionDigits: +dec })
+        : v !== 0 && Math.abs(v) < 0.001 ? String(+v.toPrecision(4)) : showNumber(v);
+      s = s.replace(/^-(0(?:\.0*)?)$/, "$1");
+      var inMath = (text.slice(0, at).replace(/\\\$/g, "").match(/\$/g) || []).length;
+      inMath -= 2 * (text.slice(0, at).match(/\$\$/g) || []).length;
+      var display = (text.slice(0, at).match(/\$\$/g) || []).length % 2 === 1;
+      if (!display && inMath % 2 === 0) return s;
+      s = s.replace(/,/g, "{,}").replace(/e([+-]?\d+)$/, function (m, x) { return "\\times10^{" + (+x) + "}"; });
+      return v < 0 && /[-+*/=(]?\s*(?:[-+]|\\times|\\cdot)\s*$/.test(text.slice(0, at)) ? "(" + s + ")" : s;
+    });
+  }
+  function drillSteps(q, values) {
+    return (q.steps || []).map(function (t, i) {
+      t = fillStep(t, values).replace(/^\s*\*\*(?:Step\s*\d+\s*[·:.]\s*)?/i, "**Step " + (i + 1) + " · ");
+      return /^\*\*Step/.test(t) ? t : "**Step " + (i + 1) + ".** " + t;
+    }).join("\n\n");
+  }
   function renderDrillFeedback(q, okk, want, usedFresh) {
-    var parts = [];
-    if (q.expected_answer) {
+    var parts = [formulaCards(q)];
+    if (q.steps && q.steps.length) {
+      parts.push(md(drillSteps(q, usedFresh ? usedFresh.values : (q.numeric && q.numeric.inputs) || {})));
+      parts.push(md("**Answer:** " + showNumber(want)));
+    } else if (q.expected_answer) {
       if (usedFresh && !usedFresh.fixed) parts.push('<div class="field-hint">Method (with reference numbers):</div>');
       parts.push(md(q.expected_answer));
     } else if (q.numeric && q.numeric.expr) {
@@ -1326,7 +1367,7 @@
     return '<div class="feedback-walkthrough ' + (right ? "is-correct" : "is-wrong") + '">' +
       '<div><strong>' + esc(head) + "</strong></div>" +
       '<div><strong>Correct answer:</strong> ' + wantText + "</div>" +
-      md(q.explanation || "") +
+      formulaCards(q) + md(q.explanation || "") +
       (q.source ? '<div class="field-hint">Source: ' + esc(q.source) + "</div>" : "") + "</div>";
   }
   function attachSocratic(box, btn, getContext) {
@@ -1530,7 +1571,7 @@
       ? '<div class="chapter-reader">' + mdInteractive(unit.markdown) + "</div>"
       : (unitFormulas.length
           ? '<p class="field-hint">Chapter Markdown not embedded yet — rebuild with <code>guide.py app</code> to read full notes here. Formulas in this chapter:</p>' +
-            unitFormulas.map(function (f) { return '<div class="formula-box"><strong>' + esc(f.id + " · " + f.name) + "</strong>" + tex(f.latex, true) + "</div>"; }).join("")
+            unitFormulas.map(function (f) { return '<div class="formula-box"><strong>' + esc(f.name) + "</strong>" + tex((f.show || f).latex, true) + "</div>"; }).join("")
           : '<p class="field-hint">No chapter notes embedded yet. Run <code>guide.py app</code> to refresh <code>data.js</code>.</p>');
 
     var exCards = filtered.length ? filtered.map(function (q, idx) {
@@ -1558,6 +1599,7 @@
           (hasAI() ? '<button class="tr-soc" data-qid="' + esc(q.id) + '">Socratic hint (AI)</button>' : "") +
           '</div><div class="soc-box" id="tr-soc-' + esc(q.id) + '"></div>';
       }
+      body += formulaHint(q);
       return '<article class="exercise-card" data-qid="' + esc(q.id) + '">' +
         '<div class="exercise-header"><div class="row"><span class="qnum">' + (idx + 1) + ".</span><strong>" + esc(q.id) + "</strong>" +
         '<span class="tag-badge badge-neutral">' + typeLbl + "</span>" +
@@ -2430,7 +2472,7 @@
       Object.keys(groups).map(function (g) {
         return '<section class="f-group"><h2>' + esc(g) + '</h2><div class="card"><table>' + groups[g].map(function (f) {
           var m = mastery(f.id), hay = ((f.id || "") + " " + (f.name || "") + " " + (f.topic || "") + " " + (f.unit || "")).toLowerCase();
-          return '<tr class="f-row" data-unit="' + esc(f.unit || "") + '" data-q="' + esc(hay) + '"><td style="width:110px"><a href="#formula/' + encodeURIComponent(f.id) + '"><strong>' + esc(f.id) + "</strong></a></td><td>" + esc(f.name) + '<div class="formula-big" style="font-size:15px">' + tex(f.latex, false) + '</div></td><td style="width:90px"><span class="pill ' + m[1] + '">' + m[0] + "</span></td></tr>";
+          return '<tr class="f-row" data-unit="' + esc(f.unit || "") + '" data-q="' + esc(hay) + '"><td><a href="#formula/' + encodeURIComponent(f.id) + '"><strong>' + mdi(f.name) + '</strong></a><div class="formula-big" style="font-size:15px">' + tex((f.show || f).latex, false) + '</div></td><td style="width:90px"><span class="pill ' + m[1] + '">' + m[0] + "</span></td></tr>";
         }).join("") + "</table></div></section>";
       }).join(""));
     function applyFilter() {
@@ -2467,9 +2509,9 @@
     var drills = items("formula_drill").filter(function (q) { return q.formula_id === fid; });
 
     h('<div class="row" style="margin-bottom:0.5rem"><a href="#formulas">← All formulas</a><span class="spacer"></span><span class="pill ' + mastery(fid)[1] + '">' + mastery(fid)[0] + "</span></div>" +
-      "<h1>" + esc(f.name) + '</h1><p class="sub">' + esc(f.id) + " · " + esc(f.source || "") + "</p>" +
-      '<div class="card"><div id="fbox" class="formula-big">' + tex(f.latex, true) + '</div><div class="row" style="margin-bottom:0.65rem"><button class="btn-sm" id="hide">Hide formula (test myself)</button></div>' +
-      "<table>" + (f.variables || []).map(function (v) { return '<tr><td style="width:120px">' + tex(v.symbol, false) + "</td><td>" + mdi(v.meaning) + (v.unit ? ' <span class="muted">(' + esc(v.unit) + ")</span>" : "") + "</td></tr>"; }).join("") + "</table>" +
+      "<h1>" + mdi(f.name) + '</h1><p class="sub">' + esc(f.unit || "") + " · " + esc(f.source || "") + "</p>" +
+      '<div class="card"><div id="fbox" class="formula-big">' + tex((f.show || f).latex, true) + '</div><div class="row" style="margin-bottom:0.65rem"><button class="btn-sm" id="hide">Hide formula (test myself)</button></div>' +
+      "<table>" + ((f.show || f).variables || []).map(function (v) { return '<tr><td style="width:120px">' + tex(v.show || v.symbol, false) + "</td><td>" + mdi(v.meaning) + (v.unit ? ' <span class="muted">(' + esc(v.unit) + ")</span>" : "") + "</td></tr>"; }).join("") + "</table>" +
       (f.when_to_use ? "<p><strong>Use when:</strong> " + mdi(f.when_to_use) + "</p>" : "") +
       ((f.common_mistakes || []).length ? '<div class="callout callout-warning"><div class="callout-title">Common mistakes</div><ul>' + [].concat(f.common_mistakes).map(function (m) { return "<li>" + mdi(m) + "</li>"; }).join("") + "</ul></div>" : "") + "</div>" +
       "<h2>Ways to Remember It</h2>" +

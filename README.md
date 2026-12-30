@@ -9,9 +9,10 @@
 This workspace turns your lecture and seminar files, recordings and video links into three things for each course
 (Finance, Statistics and so on):
 
-1. **A study guide PDF** of under 100 pages. It contains every lecture and seminar as a
-   chapter with fully solved exercises and every formula explained in simple words with an
-   everyday analogy, checkpoint tests (each with a formula sheet
+1. **A study guide PDF** as long as the course needs: a full semester often takes more than 100 pages, and there is no
+   limit unless you [set one](#how-long-a-guide-gets). It contains every lecture and seminar as a chapter. Every exercise is solved
+   step by step: what the step does, why, the formula, the numbers and the result. Every formula is shown in colour, with its
+   letters explained, and in simple words with an everyday analogy. There are also checkpoint tests (each with a formula sheet
    for its chapters printed just before it), a full formula sheet and a mock exam. Answers are printed at the end of each chapter, so you can test yourself first.
 2. **A practice app** that opens in your browser and works offline:
    - **Feynman mode:** an AI student asks you questions, you explain as the professor,
@@ -25,9 +26,9 @@ This workspace turns your lecture and seminar files, recordings and video links 
 
 ## What it looks like
 
-**The study guide PDF:** contents, a chapter, its worked examples with the answers at the end, and a seminar.
+**The study guide PDF:** the formulas of a chapter, an exercise solved step by step, a seminar, and the answers at the end.
 
-![Four pages of a study guide PDF: the contents, a lecture chapter, worked examples and a solved seminar](docs/images/pdf.png)
+![Four pages of a study guide PDF: formulas in colour, a worked example with a box for each step, a solved seminar and a test's answers](docs/images/pdf.png)
 
 **The practice app,** on a computer and at phone size, in light and dark.
 
@@ -173,7 +174,7 @@ link: download the recording and put it in the folder. Only use videos you are a
 ## Two ways to build a guide
 
 First run `/study-plan Finance` (once per course). The agent lists the files, proposes the
-order (Lecture 1 → Seminar 1 → Lecture 2 …), splits the page budget, and asks you up to 4
+order (Lecture 1 → Seminar 1 → Lecture 2 …), estimates the pages, and asks you up to 4
 questions. Reply `approved`.
 
 | | Step by step | All at once |
@@ -187,7 +188,7 @@ For a very long run, wrap it in goal mode so the agent doesn't stop early:
 
 ```
 /goal Run /study-all Finance. Done when guide.py status shows every item done and
-guide.py export finishes with 0 errors and a PDF under 100 pages.
+guide.py export finishes with 0 errors.
 ```
 
 To rebuild the PDF and the app after you edit something, run `/study-export Finance`.
@@ -221,6 +222,8 @@ To rebuild the PDF and the app after you edit something, run `/study-export Fina
   `A–D`, `Enter`, `Alt+←/→`), optional **Cover choices first** mode, test history table,
   and full question-by-question walkthroughs + **Retry missed (Relearn)**.
   Tick "I'm sure" on answers you're confident about: confident errors are flagged first.
+- **Worked solutions:** after an answer, right or wrong, you see the formula in colour and every step with its reason. When a
+  drill draws new numbers, the steps use those numbers. **Remind me of the formula** shows it before you answer.
 - **Feynman:** an AI student asks a question, and you explain without notes. Without a
   key, you check your explanation against the key points and the student's typical
   misconceptions. With a key (below), the AI checks every key point for you (covered,
@@ -354,12 +357,20 @@ The kit is built to spend tokens on thinking, not on re-reading:
 `_guide/usage.md`, an estimate of the tokens each chapter read and wrote. For your real
 quota, use your agent's usage view (for example `/usage` in Claude Code or the Antigravity CLI).
 
-## Page budget: up to 90-100 pages, less when there's less material
+## How long a guide gets
 
-`extract` prints a **suggested page budget** scaled to your files (about one guide page per
-1,400 tokens of lecture and seminar text, plus the cheatsheet, tests and exam). A full
-semester lands at 90-95 pages; a single lecture gets 10-15 pages and no checkpoint test.
-`/study-plan` starts from that number, and the PDF never goes over 100 pages.
+As long as its explanations need. `extract` suggests a number of pages from your files: about one guide page per 700 tokens
+of lecture and seminar text, and at least 6 pages per chapter, plus the cheatsheet, tests and exam. `/study-plan` starts from
+that number.
+
+- A full semester often takes 200-400 pages: about 15-20 for each lecture or seminar.
+- Most of the length is worked solutions. Nothing is added to fill pages.
+- A longer guide uses more of your AI allowance, because the agent writes every page. Try one chapter with `/study-next` first
+  and look at `usage.md`.
+
+**For a shorter guide,** tell the agent when it shows you the plan, or add a limit to the course's `plan.json`, for example
+`"page_limit": 100`. A guide that is a little over its limit is printed in slightly smaller text, and `export` tells you when it
+still doesn't fit.
 
 ## The learning science behind it
 

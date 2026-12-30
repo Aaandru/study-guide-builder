@@ -1,6 +1,6 @@
 ---
 name: study-plan
-description: Plans a study guide for ONE course folder. Takes stock of the lecture and seminar files, sets the reading order, pairs lectures with seminars, splits the 100-page budget, schedules checkpoint tests and asks the student to approve. Use when the student says "plan", "start a course", "new course" or names a course folder that has no _guide/plan.json yet.
+description: Plans a study guide for ONE course folder. Takes stock of the lecture and seminar files, sets the reading order, pairs lectures with seminars, estimates the pages, schedules checkpoint tests and asks the student to approve. Use when the student says "plan", "start a course", "new course" or names a course folder that has no _guide/plan.json yet.
 ---
 
 # /study-plan: plan one course
@@ -60,19 +60,17 @@ its questions in step 8, and make small changes to `plan.json` yourself.
    one per block, at most 5. Each test covers the block it closes, plus 20-30% of its
    questions from earlier blocks (spaced, mixed retrieval).
 
-5. **Split the page budget.** Start from extract's suggested budget: it scales with the
-   material, so a big course gets 90-95 pages and a single lecture gets 10-15. Never
-   pad a small course to fill pages. The total must be 95 pages or fewer, which leaves
-   room under the 100-page limit.
+5. **Estimate the pages.** Start from extract's suggestion, which scales with the material. There is no
+   upper limit: every exercise is explained step by step, so a full semester course often takes 150-300 pages.
+   Never pad a small course. If the student wants a shorter guide, set `page_limit` in
+   `plan.json` and say what will be left out.
    - Cheatsheet: 2 pages for a small course, 4-6 for a full one.
-   - Exam model with solutions: 3 pages for a small course, 5-8 for a full one, plus
+   - Exam model with solutions: 3 pages for a small course, 8-15 for a full one, plus
      about 1 page for the "Exam traps" list that guide.py prints before it.
-   - Each test with its answer key: 2-4 pages, plus about 1 page for the formula sheet
+   - Each test with its answer key: 5-9 pages, plus about 1 page for the formula sheet
      that is printed automatically before it.
    - The remaining pages go to lectures and seminars in proportion to how dense their
-     sources are, with at least 3 pages each: a chapter with solved exercises, prompts and
-     answers does not fit in less. If that breaks the 95-page total, merge short, related files
-     into one item. A seminar full of exercises usually earns more pages than its lecture.
+     sources are, with at least 5 pages each. Merge short, related files into one item. A seminar full of exercises usually earns more pages than its lecture.
 
 6. **Find the exam format and what the exam actually asks.** Use a past exam, an exam
    model or the syllabus if one exists. Otherwise leave `exam_format` empty and ask the
